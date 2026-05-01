@@ -1,0 +1,23 @@
+{
+  "name": "voice-dictation",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Cross-platform voice-to-text dictation utility (web app in a native shell).",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm --workspace apps/web run dev",
+    "build": "npm --workspace apps/web run build",
+    "tauri:dev": "npm --workspace apps/shell-tauri run tauri:dev",
+    "tauri:build": "npm --workspace apps/shell-tauri run tauri:build",
+    "typecheck": "npm --workspaces --if-present run typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4"
+  }
+}

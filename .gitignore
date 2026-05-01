@@ -1,0 +1,28 @@
+# Node / npm
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Tauri / Rust
+# Match the actual crate locations (e.g. apps/shell-tauri/src-tauri/target)
+# as well as any future crates added under the workspace.
+**/target/
+**/src-tauri/gen/
+**/Cargo.lock.*
+
+# Env / secrets
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+.idea/

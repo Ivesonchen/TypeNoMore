@@ -1,0 +1,13 @@
+{
+  "name": "@voice-dictation/shell-tauri",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "typecheck": "echo no-op"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}
