@@ -4,6 +4,9 @@
 use tauri::State;
 
 use crate::auth::{AccessToken, AuthError, AuthService, GitHubAccount, SsoStatus};
+use crate::copilot::{
+    CompleteRequest, CompleteResponse, CopilotError, CopilotService, CopilotStatus,
+};
 use crate::secrets::{self, SecretsError};
 
 #[tauri::command]
@@ -40,6 +43,23 @@ pub async fn auth_check_sso(
     org: String,
 ) -> Result<SsoStatus, AuthError> {
     svc.check_sso_authorization(&org).await
+}
+
+#[tauri::command]
+pub async fn copilot_complete(
+    auth: State<'_, AuthService>,
+    copilot: State<'_, CopilotService>,
+    request: CompleteRequest,
+) -> Result<CompleteResponse, CopilotError> {
+    copilot.complete(&auth, request).await
+}
+
+#[tauri::command]
+pub async fn copilot_status(
+    auth: State<'_, AuthService>,
+    copilot: State<'_, CopilotService>,
+) -> Result<CopilotStatus, CopilotError> {
+    Ok(copilot.status(&auth).await)
 }
 
 #[tauri::command]

@@ -138,18 +138,33 @@ export interface NativeBridge {
 
   auth: {
     /**
-     * Starts the GitHub OAuth Device Flow. Resolves once the user has
-     * completed authentication in the browser and tokens are persisted.
-     * The shell emits 'auth://device-flow' events with `DeviceFlowChallenge`
-     * payloads while waiting.
+     * Starts GitHub sign-in by spawning the bundled `copilot` CLI's
+     * Device Flow. Resolves once the user has completed authentication in
+     * the browser and the CLI has persisted the token to
+     * `~/.copilot/config.json`. The shell emits 'auth://device-flow' events
+     * with `DeviceFlowChallenge` payloads while waiting.
+     *
+     * The renderer never sees the GitHub token — it lives inside the CLI's
+     * config + the OS credential store. Mirrors Cat Claw's approach (see
+     * `electron/backend/copilot/provider.ts::login`).
+     *
+     * NOTE: `opts.scopes` is ignored — the bundled Copilot CLI picks the
+     * scopes it needs. Kept in the signature for backward compatibility.
      */
     signInWithGitHub(opts?: { scopes?: string[] }): Promise<GitHubAccount>;
     signOut(): Promise<void>;
     getAccount(): Promise<GitHubAccount | null>;
+    /**
+     * @deprecated In CLI-backed mode the renderer cannot read the GitHub
+     * token. Calls now reject with an `Unsupported` error. To use Copilot
+     * models, invoke them through the (forthcoming) `bridge.copilot`
+     * surface, which proxies through the CLI subprocess.
+     */
     getAccessToken(opts: { audience: TokenAudience }): Promise<AccessToken>;
     /**
-     * Probes whether the current token is SSO-authorized for the given org
-     * (e.g. 'microsoft'). When not, returns an `ssoUrl` the shell can open.
+     * @deprecated SAML SSO is enforced by the Copilot CLI on the request
+     * path; an in-app probe is no longer meaningful. Returns
+     * `{ authorized: true }` so existing callers don't break.
      */
     checkSsoAuthorization(org: string): Promise<SsoStatus>;
     onAccountChanged(cb: (a: GitHubAccount | null) => void): Unsubscribe;
@@ -158,6 +173,24 @@ export interface NativeBridge {
 
   audio?: {
     listInputDevices(): Promise<AudioDevice[]>;
+  };
+
+  copilot: {
+    /**
+     * Reports whether the user is signed in to the bundled Copilot CLI and
+     * whether we can locate the binary. Cheap; safe to call on every render.
+     */
+    status(): Promise<CopilotStatus>;
+    /**
+     * Runs `copilot -p <prompt> --silent --no-color --allow-all-tools
+     * --deny-tool=*` and returns the model's reply. Tools are denied so the
+     * call is pure text-in / text-out, suitable for dictation post-processing
+     * and other untrusted-input scenarios.
+     *
+     * Throws `CopilotError` (`{ kind, message }`) on failure — most commonly
+     * `NotSignedIn` when the user hasn't completed sign-in yet.
+     */
+    complete(req: CopilotCompleteRequest): Promise<CopilotCompleteResponse>;
   };
 
   app: {
@@ -178,6 +211,8 @@ export const TauriCommands = {
   AuthGetAccount: 'auth_get_account',
   AuthGetAccessToken: 'auth_get_access_token',
   AuthCheckSso: 'auth_check_sso',
+  CopilotComplete: 'copilot_complete',
+  CopilotStatus: 'copilot_status',
   SecretsSet: 'secrets_set',
   SecretsGet: 'secrets_get',
   SecretsDelete: 'secrets_delete',
@@ -193,6 +228,30 @@ export const TauriEvents = {
 // ---------------------------------------------------------------------------
 
 export type AuthMode = 'apiKey' | 'github';
+
+// ---------------------------------------------------------------------------
+// Copilot inference (bundled `copilot` CLI, non-interactive `-p` mode)
+// ---------------------------------------------------------------------------
+
+export interface CopilotCompleteRequest {
+  prompt: string;
+  /** Optional model name; forwarded as `--model`. */
+  model?: string;
+}
+
+export interface CopilotCompleteResponse {
+  /** Trimmed stdout from the CLI (the model's reply). */
+  text: string;
+  /** Tail of stderr; useful for surfacing CLI warnings during dev. */
+  diagnostics?: string;
+}
+
+export interface CopilotStatus {
+  authenticated: boolean;
+  cliAvailable: boolean;
+  login?: string;
+  cliPath?: string;
+}
 
 /**
  * Stable IDs for STT providers that accept a BYO API key.

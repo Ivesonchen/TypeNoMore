@@ -1,0 +1,8 @@
+# Populated at build time by ../scripts/copy-copilot-cli.mjs.
+# The binary lives under node_modules/@github/copilot-<plat>-<arch>/ at
+# install time; we copy it here so Tauri's bundler can include it via
+# bundle.resources in tauri.conf.json. Do NOT commit the binary itself
+# (~125 MB) — let `npm install` + `npm run prepare-copilot-cli` populate it.
+copilot
+copilot.exe
+copilot.app/

@@ -1,40 +1,39 @@
-//! GitHub OAuth Device Flow + SAML SSO + keychain-backed token store.
+//! GitHub sign-in via the bundled `copilot` CLI subprocess. Mirrors the
+//! Cat Claw approach: the CLI owns the OAuth Device Flow, persists the
+//! token to `~/.copilot/config.json` + the OS credential store, and is
+//! later spawned again to actually call Copilot. We don't see the GitHub
+//! token at all; the renderer only learns *which* GitHub user is signed in.
 //!
-//! See `voice-dictation-plan.md` §6.10 for the design.
+//! See `voice-dictation-plan.md` §6.10 and Cat Claw's
+//! `electron/backend/copilot/provider.ts` for the design.
 
-mod device_flow;
-mod sso;
-mod store;
+mod cli_login;
+mod copilot_config;
 mod types;
 
 pub use types::{AccessToken, AuthError, GitHubAccount, SsoStatus};
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
-use device_flow::{DeviceCodeResponse, DeviceFlow};
-use store::TokenStore;
+use crate::cli_path;
+use cli_login::{DeviceCode, LoginSession};
 
 /// User-facing shell event names. Mirror these in
 /// `packages/bridge/src/index.ts` (`TauriEvents`).
 const EVT_DEVICE_FLOW_CHALLENGE: &str = "auth://device-flow";
 const EVT_ACCOUNT_CHANGED: &str = "auth://account-changed";
 
-/// GitHub OAuth client id. The desktop app is a public client (no secret).
-/// Set `GITHUB_OAUTH_CLIENT_ID` at build time, or the dev placeholder is used
-/// — the placeholder will fail the actual auth call so misconfiguration is
-/// loud, not silent.
-const CLIENT_ID: &str = match option_env!("GITHUB_OAUTH_CLIENT_ID") {
-    Some(v) => v,
-    None => "REPLACE_ME_WITH_REGISTERED_OAUTH_APP_CLIENT_ID",
-};
-
-const DEFAULT_SCOPES: &[&str] = &["read:user", "models:read"];
+/// Estimated lifetime of a GitHub device code (8 min, GitHub's documented
+/// default). The CLI doesn't surface the real value to us, so this is
+/// what the UI shows in the "expires in" hint.
+const DEVICE_CODE_LIFETIME_SECS: u64 = 8 * 60;
+/// Suggested polling interval the UI shows next to the device code.
+const DEVICE_CODE_INTERVAL_SECS: u64 = 5;
 
 /// Shared service held in `app.manage(...)`.
 pub struct AuthService {
@@ -45,22 +44,12 @@ struct AuthInner {
     app: AppHandle,
     http: reqwest::Client,
     state: Mutex<AuthState>,
+    login: Arc<LoginSession>,
 }
 
 #[derive(Default)]
 struct AuthState {
-    /// In-memory cache of the access token; persisted copy lives in the keychain.
-    token: Option<StoredToken>,
     account: Option<GitHubAccount>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct StoredToken {
-    access_token: String,
-    refresh_token: Option<String>,
-    /// Unix epoch seconds.
-    expires_at: u64,
-    scopes: Vec<String>,
 }
 
 impl AuthService {
@@ -74,14 +63,15 @@ impl AuthService {
             app,
             http,
             state: Mutex::new(AuthState::default()),
+            login: LoginSession::new(),
         });
 
-        // Best-effort hydrate from keychain so the user appears signed in
-        // across launches.
+        // Best-effort hydrate from `~/.copilot/config.json` so the user
+        // appears signed in across app launches.
         let inner_clone = inner.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = hydrate_from_keychain(&inner_clone).await {
-                warn!("keychain hydrate skipped: {e}");
+            if let Err(e) = hydrate_from_cli_config(&inner_clone).await {
+                warn!("copilot config hydrate skipped: {e}");
             }
         });
 
@@ -90,87 +80,70 @@ impl AuthService {
 
     pub async fn sign_in_with_github(
         &self,
-        scopes: Option<Vec<String>>,
+        _scopes: Option<Vec<String>>,
     ) -> Result<GitHubAccount, AuthError> {
-        if CLIENT_ID.starts_with("REPLACE_ME") {
-            return Err(AuthError::Misconfigured(
-                "GITHUB_OAUTH_CLIENT_ID is not set. Register an OAuth App with \
-                 Device Flow enabled, then rebuild with the env var set."
-                    .into(),
-            ));
-        }
+        // Scopes are fixed by the bundled Copilot CLI; the parameter is
+        // ignored but kept for bridge-contract symmetry.
+        let cli_path = cli_path::get_bundled_cli_path()
+            .map_err(|e| AuthError::CliNotFound(e.to_string()))?;
+        info!(cli = %cli_path.display(), "starting copilot login");
 
-        let scope_str = scopes
-            .as_deref()
-            .map(|s| s.iter().map(String::as_str).collect::<Vec<_>>())
-            .unwrap_or_else(|| DEFAULT_SCOPES.to_vec())
-            .join(" ");
+        let app = self.inner.app.clone();
+        self.inner
+            .login
+            .run(&cli_path, move |code: DeviceCode| {
+                let payload = serde_json::json!({
+                    "userCode": code.user_code,
+                    "verificationUri": code.verification_uri,
+                    // We don't know the real expiry from the CLI — surface a
+                    // conservative estimate so the UI can render "expires in".
+                    "expiresAt": (now_secs().saturating_add(DEVICE_CODE_LIFETIME_SECS)) * 1000,
+                    "intervalSeconds": DEVICE_CODE_INTERVAL_SECS,
+                });
+                let _ = app.emit(EVT_DEVICE_FLOW_CHALLENGE, payload);
+            })
+            .await?;
 
-        let flow = DeviceFlow::new(self.inner.http.clone(), CLIENT_ID, &scope_str);
-        let challenge: DeviceCodeResponse = flow.request_code().await?;
-
-        // Surface the challenge to the web app and open the verification URL.
-        let payload = serde_json::json!({
-            "userCode": challenge.user_code,
-            "verificationUri": challenge.verification_uri,
-            "expiresAt": now_secs().saturating_add(challenge.expires_in) * 1000,
-            "intervalSeconds": challenge.interval,
-        });
-        let _ = self.inner.app.emit(EVT_DEVICE_FLOW_CHALLENGE, payload);
-        info!(
-            user_code = %challenge.user_code,
-            verification_uri = %challenge.verification_uri,
-            "device flow challenge issued"
-        );
-
-        // Open default browser. Failure here is non-fatal — the UI shows
-        // the URL too.
-        if let Err(e) = open_url_in_browser(&self.inner.app, &challenge.verification_uri) {
-            warn!("failed to open verification URL in browser: {e}");
-        }
-
-        // Poll until the user completes auth.
-        let token_resp = flow.poll_for_token(&challenge).await?;
-        let stored = StoredToken {
-            access_token: token_resp.access_token.clone(),
-            refresh_token: token_resp.refresh_token.clone(),
-            expires_at: now_secs().saturating_add(token_resp.expires_in.unwrap_or(8 * 3600)),
-            scopes: token_resp
-                .scope
-                .as_deref()
-                .unwrap_or("")
-                .split([',', ' '])
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        };
-
-        // Persist tokens BEFORE making any authed call — if the keychain is
-        // unavailable, we still fail closed with a clear error.
-        TokenStore::save(&stored)?;
-
-        // Fetch /user to populate the account card.
-        let account = fetch_account(&self.inner.http, &stored).await?;
+        // CLI exited cleanly → the user is signed in. Read the config to
+        // discover which login they used, then enrich with avatar via the
+        // unauthenticated /users/{login} endpoint.
+        let login = copilot_config::current_user_login()?
+            .ok_or_else(|| AuthError::DeviceFlowFailed(
+                "copilot login finished but no user recorded in config.json".into(),
+            ))?;
+        let account = fetch_public_account(&self.inner.http, &login).await?;
 
         {
             let mut s = self.inner.state.lock().await;
-            s.token = Some(stored);
             s.account = Some(account.clone());
         }
-
         let _ = self
             .inner
             .app
             .emit(EVT_ACCOUNT_CHANGED, Some(account.clone()));
-
+        info!(user = %account.login, "github sign-in complete");
         Ok(account)
     }
 
     pub async fn sign_out(&self) -> Result<(), AuthError> {
-        let _ = TokenStore::clear();
+        // Cancel any in-flight login so a prompt re-sign-in works.
+        self.inner.login.cancel().await;
+
+        // Clear the CLI's cached auth from ~/.copilot/config.json. Best
+        // effort — if it fails the user can still re-sign-in via
+        // `copilot logout` manually.
+        if let Err(e) = copilot_config::clear_logged_in_user() {
+            warn!("failed to clear copilot config: {e}");
+        }
+
+        // Best-effort: also remove the OS credential entry the CLI uses.
+        // Cat Claw does the same; we don't fail sign-out if it's missing.
+        if let Err(e) = clear_cli_credential() {
+            warn!("failed to clear copilot-cli credential: {e}");
+        }
+
         {
             let mut s = self.inner.state.lock().await;
-            s.token = None;
             s.account = None;
         }
         let _ = self
@@ -184,70 +157,46 @@ impl AuthService {
         Ok(self.inner.state.lock().await.account.clone())
     }
 
-    pub async fn get_access_token(&self, audience: &str) -> Result<AccessToken, AuthError> {
-        // For now we treat every audience the same — GitHub issues one token
-        // that's valid for both the REST API and inference endpoints once the
-        // `models:read` scope is granted. Per-audience exchange can layer on
-        // later (plan §6.4).
-        debug!(audience, "get_access_token");
-        let s = self.inner.state.lock().await;
-        let token = s
-            .token
-            .as_ref()
-            .ok_or(AuthError::NotSignedIn)?;
-        Ok(AccessToken {
-            token: token.access_token.clone(),
-            expires_at: token.expires_at.saturating_mul(1000),
-            audience: audience.to_owned(),
-        })
+    pub async fn get_access_token(&self, _audience: &str) -> Result<AccessToken, AuthError> {
+        // The Copilot CLI keeps its own token; we never see it. Features
+        // that need to call models go through the CLI rather than direct
+        // REST. Mirrors Cat Claw's design — see plan §6.10.
+        Err(AuthError::Unsupported(
+            "Access tokens are owned by the bundled Copilot CLI; invoke it \
+             via the upcoming bridge.copilot surface instead."
+                .into(),
+        ))
     }
 
-    pub async fn check_sso_authorization(&self, org: &str) -> Result<SsoStatus, AuthError> {
-        let token = {
-            let s = self.inner.state.lock().await;
-            s.token.as_ref().map(|t| t.access_token.clone())
-        };
-        let Some(token) = token else {
-            return Err(AuthError::NotSignedIn);
-        };
-
-        let status = sso::probe_sso_authorization(&self.inner.http, &token, org).await?;
-
-        if status.authorized {
-            // Track org in the cached account so the UI renders the green tick.
-            let mut s = self.inner.state.lock().await;
-            if let Some(acct) = s.account.as_mut() {
-                if !acct.sso_orgs.iter().any(|o| o == org) {
-                    acct.sso_orgs.push(org.to_owned());
-                    let _ = self
-                        .inner
-                        .app
-                        .emit(EVT_ACCOUNT_CHANGED, Some(acct.clone()));
-                }
-            }
-        }
-
-        Ok(status)
+    pub async fn check_sso_authorization(&self, _org: &str) -> Result<SsoStatus, AuthError> {
+        // SSO is enforced by the CLI on the request path; without a raw
+        // token we can't probe `GET /orgs`. Surface as a benign no-op so
+        // the UI doesn't render an SSO panel that can't work.
+        Ok(SsoStatus {
+            authorized: true,
+            sso_url: None,
+        })
     }
 }
 
-async fn hydrate_from_keychain(inner: &Arc<AuthInner>) -> Result<(), AuthError> {
-    let Some(stored) = TokenStore::load()? else {
+async fn hydrate_from_cli_config(inner: &Arc<AuthInner>) -> Result<(), AuthError> {
+    let Some(login) = copilot_config::current_user_login()? else {
         return Ok(());
     };
-    let account = fetch_account(&inner.http, &stored).await.ok();
-    let mut s = inner.state.lock().await;
-    s.token = Some(stored);
-    if let Some(acct) = account.clone() {
+    let account = fetch_public_account(&inner.http, &login).await.ok();
+    if let Some(acct) = account {
+        let mut s = inner.state.lock().await;
         s.account = Some(acct.clone());
         let _ = inner.app.emit(EVT_ACCOUNT_CHANGED, Some(acct));
     }
     Ok(())
 }
 
-async fn fetch_account(
+/// Looks up basic profile info using the unauthenticated `GET /users/{login}`
+/// endpoint. Rate limit is 60/hr per IP — fine for cold-start hydrate.
+async fn fetch_public_account(
     http: &reqwest::Client,
-    token: &StoredToken,
+    login: &str,
 ) -> Result<GitHubAccount, AuthError> {
     #[derive(Deserialize)]
     struct UserResp {
@@ -257,9 +206,9 @@ async fn fetch_account(
         avatar_url: Option<String>,
     }
 
+    let url = format!("https://api.github.com/users/{login}");
     let resp = http
-        .get("https://api.github.com/user")
-        .bearer_auth(&token.access_token)
+        .get(&url)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .send()
@@ -267,32 +216,58 @@ async fn fetch_account(
         .map_err(AuthError::Network)?;
 
     if !resp.status().is_success() {
-        return Err(AuthError::GitHub(format!(
-            "GET /user returned {}",
-            resp.status()
-        )));
+        // Non-fatal: still surface the login even if profile lookup fails.
+        warn!(
+            status = %resp.status(),
+            "GET /users/{} failed; returning minimal account",
+            login
+        );
+        return Ok(GitHubAccount {
+            login: login.to_owned(),
+            id: 0,
+            name: None,
+            avatar_url: None,
+            scopes: vec![],
+            sso_orgs: vec![],
+        });
     }
 
     let user: UserResp = resp.json().await.map_err(AuthError::Network)?;
-
     Ok(GitHubAccount {
         login: user.login,
         id: user.id,
         name: user.name,
         avatar_url: user.avatar_url,
-        scopes: token.scopes.clone(),
+        scopes: vec![],
         sso_orgs: vec![],
     })
 }
 
-fn open_url_in_browser(app: &AppHandle, url: &str) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| e.to_string())
+/// Removes the OAuth credential the Copilot CLI persists in the OS keychain
+/// under service name `copilot-cli`. Best-effort.
+fn clear_cli_credential() -> Result<(), AuthError> {
+    use keyring::Entry;
+    // The CLI uses the active user as the account name; try the most likely
+    // identifiers in order.
+    for user in ["github", "default", whoami_or("user").as_str()] {
+        if let Ok(entry) = Entry::new("copilot-cli", user) {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => warn!("delete keyring entry copilot-cli/{user}: {e}"),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn whoami_or(default: &str) -> String {
+    std::env::var("USERNAME") // Windows
+        .or_else(|_| std::env::var("USER")) // Unix
+        .unwrap_or_else(|_| default.to_owned())
 }
 
 fn now_secs() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

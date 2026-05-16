@@ -35,6 +35,11 @@ pub struct SsoStatus {
 }
 
 #[derive(Debug, Error)]
+// Several variants are kept as part of the public error surface even though
+// the current CLI-backed code path doesn't construct them yet — direct REST
+// fallbacks (NotSignedIn, GitHub, etc.) are expected to land back when the
+// upcoming `bridge.copilot` surface needs them.
+#[allow(dead_code)]
 pub enum AuthError {
     #[error("Not signed in.")]
     NotSignedIn,
@@ -53,6 +58,21 @@ pub enum AuthError {
 
     #[error("User denied the device flow request.")]
     DeviceFlowDenied,
+
+    #[error("Device flow timed out: {0}")]
+    DeviceFlowTimeout(String),
+
+    #[error("Device flow failed: {0}")]
+    DeviceFlowFailed(String),
+
+    #[error("Copilot CLI not found: {0}")]
+    CliNotFound(String),
+
+    #[error("Failed to launch Copilot CLI: {0}")]
+    CliSpawn(String),
+
+    #[error("Not supported in CLI-backed mode: {0}")]
+    Unsupported(String),
 
     #[error("Token store error: {0}")]
     Storage(String),
@@ -77,6 +97,11 @@ impl serde::Serialize for AuthError {
             AuthError::GitHub(_) => "GitHub",
             AuthError::DeviceFlowExpired => "DeviceFlowExpired",
             AuthError::DeviceFlowDenied => "DeviceFlowDenied",
+            AuthError::DeviceFlowTimeout(_) => "DeviceFlowTimeout",
+            AuthError::DeviceFlowFailed(_) => "DeviceFlowFailed",
+            AuthError::CliNotFound(_) => "CliNotFound",
+            AuthError::CliSpawn(_) => "CliSpawn",
+            AuthError::Unsupported(_) => "Unsupported",
             AuthError::Storage(_) => "Storage",
             AuthError::Internal(_) => "Internal",
         };

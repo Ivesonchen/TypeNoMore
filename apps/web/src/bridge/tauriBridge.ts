@@ -7,6 +7,9 @@
 
 import type {
   AccessToken,
+  CopilotCompleteRequest,
+  CopilotCompleteResponse,
+  CopilotStatus,
   DeviceFlowChallenge,
   GitHubAccount,
   NativeBridge,
@@ -135,6 +138,13 @@ export function createTauriBridge(): NativeBridge {
         );
         return () => unsub();
       },
+    },
+    copilot: {
+      status: () => invoke<CopilotStatus>(TauriCommands.CopilotStatus),
+      complete: (req: CopilotCompleteRequest) =>
+        invoke<CopilotCompleteResponse>(TauriCommands.CopilotComplete, {
+          request: req,
+        }),
     },
     app: {
       setAutoLaunch: todo('app.setAutoLaunch'),

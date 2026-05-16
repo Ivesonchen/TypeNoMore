@@ -3,11 +3,21 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build",
+    "prepare-copilot-cli": "node scripts/copy-copilot-cli.mjs",
+    "tauri:dev": "npm run prepare-copilot-cli && tauri dev",
+    "tauri:build": "npm run prepare-copilot-cli && tauri build",
     "typecheck": "echo no-op"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0"
+  },
+  "//copilot-cli": "GitHub publishes the Copilot CLI as platform-specific npm packages. We list all six in optionalDependencies so npm installs only the one matching the host. The Rust shell locates the binary at runtime via cli_path.rs (mirrors Cat Claw's electron/cli-path.ts). For packaged builds, scripts/copy-copilot-cli.mjs copies the platform binary into src-tauri/resources/ so Tauri's bundler picks it up via bundle.resources.",
+  "optionalDependencies": {
+    "@github/copilot-darwin-arm64": "*",
+    "@github/copilot-darwin-x64": "*",
+    "@github/copilot-linux-arm64": "*",
+    "@github/copilot-linux-x64": "*",
+    "@github/copilot-win32-arm64": "*",
+    "@github/copilot-win32-x64": "*"
   }
 }

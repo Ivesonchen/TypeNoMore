@@ -1,0 +1,174 @@
+{
+	"folders": [
+		{
+			"name": "🏠 Voice Dictation (root)",
+			"path": "."
+		},
+		{
+			"name": "🌐 Web (React)",
+			"path": "apps/web"
+		},
+		{
+			"name": "🦀 Shell (Tauri)",
+			"path": "apps/shell-tauri"
+		},
+		{
+			"name": "🦀 Rust (src-tauri)",
+			"path": "apps/shell-tauri/src-tauri"
+		},
+		{
+			"name": "📦 Bridge",
+			"path": "packages/bridge"
+		},
+		{
+			"name": "🐱 Cat Claw (reference)",
+			"path": "../cat_claw"
+		}
+	],
+	"settings": {
+		"task.allowAutomaticTasks": "on",
+		"typescript.tsdk": "node_modules/typescript/lib",
+		"rust-analyzer.linkedProjects": [
+			"apps/shell-tauri/src-tauri/Cargo.toml"
+		],
+		"files.exclude": {
+			"**/target": true,
+			"**/node_modules": true,
+			"**/dist": true
+		},
+		"search.exclude": {
+			"**/target": true,
+			"**/node_modules": true,
+			"**/dist": true,
+			"**/gen/schemas": true
+		}
+	},
+	"extensions": {
+		"recommendations": [
+			"rust-lang.rust-analyzer",
+			"tauri-apps.tauri-vscode",
+			"dbaeumer.vscode-eslint",
+			"esbenp.prettier-vscode",
+			"bradlc.vscode-tailwindcss"
+		]
+	},
+	"tasks": {
+		"version": "2.0.0",
+		"tasks": [
+			{
+				"label": "Web: dev (Vite)",
+				"detail": "Start the React dev server on http://127.0.0.1:1420",
+				"type": "npm",
+				"script": "dev",
+				"path": "apps/web",
+				"isBackground": true,
+				"presentation": {
+					"group": "dev",
+					"panel": "dedicated",
+					"reveal": "always",
+					"clear": false
+				},
+				"problemMatcher": [
+					{
+						"owner": "vite",
+						"pattern": {
+							"regexp": "^([^\\s].*)\\((\\d+|\\d+,\\d+|\\d+,\\d+,\\d+,\\d+)\\):\\s+(error|warning|info)\\s+(TS\\d+)\\s*:\\s*(.*)$",
+							"file": 1,
+							"location": 2,
+							"severity": 3,
+							"code": 4,
+							"message": 5
+						},
+						"background": {
+							"activeOnStart": true,
+							"beginsPattern": ".*VITE.*",
+							"endsPattern": ".*(ready in|Local:).*"
+						}
+					}
+				]
+			},
+			{
+				"label": "Tauri: dev (Rust + Web)",
+				"detail": "Run the Tauri shell; this also starts the Vite dev server via beforeDevCommand.",
+				"type": "npm",
+				"script": "tauri:dev",
+				"path": "apps/shell-tauri",
+				"isBackground": true,
+				"presentation": {
+					"group": "dev",
+					"panel": "dedicated",
+					"reveal": "always",
+					"clear": false
+				},
+				"problemMatcher": [
+					{
+						"owner": "rust",
+						"fileLocation": [
+							"relative",
+							"${workspaceFolder:🦀 Rust (src-tauri)}"
+						],
+						"pattern": {
+							"regexp": "^(warning|error)(?:\\[(.*)\\])?: (.*)$",
+							"severity": 1,
+							"code": 2,
+							"message": 3
+						},
+						"background": {
+							"activeOnStart": true,
+							"beginsPattern": "Compiling|Running",
+							"endsPattern": "Finished|Running `target"
+						}
+					}
+				],
+				"runOptions": {
+					"runOn": "folderOpen"
+				}
+			},
+			{
+				"label": "Tauri: build",
+				"detail": "Produce a release build of the desktop shell.",
+				"type": "npm",
+				"script": "tauri:build",
+				"path": "apps/shell-tauri",
+				"group": "build",
+				"presentation": {
+					"panel": "dedicated",
+					"reveal": "always"
+				}
+			},
+			{
+				"label": "Web: build",
+				"detail": "Type-check and build the React app for production.",
+				"type": "npm",
+				"script": "build",
+				"path": "apps/web",
+				"group": "build",
+				"presentation": {
+					"panel": "dedicated",
+					"reveal": "always"
+				}
+			},
+			{
+				"label": "Typecheck (all workspaces)",
+				"type": "npm",
+				"script": "typecheck",
+				"path": ".",
+				"group": "test",
+				"presentation": {
+					"panel": "dedicated",
+					"reveal": "always"
+				}
+			},
+			{
+				"label": "Dev: Web + Rust (parallel)",
+				"detail": "Run Vite and Tauri side by side in separate terminals (alternative to Tauri's beforeDevCommand).",
+				"dependsOn": [
+					"Web: dev (Vite)",
+					"Tauri: dev (Rust + Web)"
+				],
+				"dependsOrder": "parallel",
+				"problemMatcher": []
+			}
+		]
+	}
+}

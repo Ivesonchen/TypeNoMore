@@ -5,6 +5,7 @@ import { AuthModeToggle } from './auth/AuthModeToggle';
 import { useAuthSettings } from './auth/useAuthSettings';
 import { useGitHubAuth } from './auth/useGitHubAuth';
 import { recordWav } from './audio/recordWav';
+import { CopilotPromptCard } from './copilot/CopilotPromptCard';
 import { LiveTranscribeCard } from './realtime/LiveTranscribeCard';
 import { isInTauri } from './bridge/tauriBridge';
 
@@ -53,17 +54,16 @@ export function App() {
         <AccountCard
           account={githubAuth.account}
           challenge={githubAuth.challenge}
-          sso={githubAuth.sso}
-          ssoOrg={githubAuth.ssoOrg}
           busy={githubAuth.busy}
           error={githubAuth.error}
           onSignIn={githubAuth.signIn}
           onSignOut={githubAuth.signOut}
-          onRecheckSso={githubAuth.recheckSso}
         />
       )}
 
       <LiveTranscribeCard provider={apiKeyProvider} />
+
+      {mode === 'github' && githubAuth.account && <CopilotPromptCard />}
 
       <section className="card" aria-label="M0 audio capture spike">
         <h2 style={{ marginTop: 0 }}>M0 — Audio capture spike</h2>

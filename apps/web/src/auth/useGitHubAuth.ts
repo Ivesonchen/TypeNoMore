@@ -2,17 +2,23 @@ import { useCallback, useEffect, useState } from 'react';
 import type {
   DeviceFlowChallenge,
   GitHubAccount,
-  SsoStatus,
 } from '@voice-dictation/bridge';
 import { bridge, isInTauri } from '../bridge/tauriBridge';
 
-/** Org we care about for SAML SSO. See plan §6.10. */
-const SSO_ORG = 'microsoft';
-
+/**
+ * GitHub sign-in is delegated to the bundled Copilot CLI (mirrors Cat Claw's
+ * `electron/backend/copilot/provider.ts`). The CLI runs the OAuth Device Flow,
+ * persists the token to `~/.copilot/config.json` + the OS credential store,
+ * and is later spawned again to actually call Copilot. The renderer never
+ * sees the GitHub token.
+ *
+ * SAML SSO authorization is enforced by the CLI on the request path, so the
+ * old in-app SSO probe was removed when the auth path switched to the CLI.
+ * Track follow-up in voice-dictation-plan.md §6.10.
+ */
 export interface AuthState {
   account: GitHubAccount | null;
   challenge: DeviceFlowChallenge | null;
-  sso: SsoStatus | null;
   busy: boolean;
   error: string | null;
 }
@@ -22,7 +28,6 @@ export function useGitHubAuth(opts: { enabled?: boolean } = {}) {
   const [state, setState] = useState<AuthState>({
     account: null,
     challenge: null,
-    sso: null,
     busy: false,
     error: null,
   });
@@ -35,13 +40,9 @@ export function useGitHubAuth(opts: { enabled?: boolean } = {}) {
 
     bridge.auth
       .getAccount()
-      .then(async (account) => {
+      .then((account) => {
         if (cancelled) return;
         setState((s) => ({ ...s, account }));
-        if (account) {
-          const sso = await bridge.auth.checkSsoAuthorization(SSO_ORG);
-          if (!cancelled) setState((s) => ({ ...s, sso }));
-        }
       })
       .catch((e: unknown) =>
         setState((s) => ({ ...s, error: errMsg(e) })),
@@ -64,14 +65,11 @@ export function useGitHubAuth(opts: { enabled?: boolean } = {}) {
   const signIn = useCallback(async () => {
     setState((s) => ({ ...s, busy: true, error: null, challenge: null }));
     try {
-      const account = await bridge.auth.signInWithGitHub({
-        scopes: ['read:user', 'models:read'],
-      });
-      const sso = await bridge.auth.checkSsoAuthorization(SSO_ORG);
+      // Scopes are picked by the bundled Copilot CLI; we omit the option.
+      const account = await bridge.auth.signInWithGitHub();
       setState((s) => ({
         ...s,
         account,
-        sso,
         challenge: null,
         busy: false,
       }));
@@ -87,7 +85,6 @@ export function useGitHubAuth(opts: { enabled?: boolean } = {}) {
       setState({
         account: null,
         challenge: null,
-        sso: null,
         busy: false,
         error: null,
       });
@@ -96,21 +93,18 @@ export function useGitHubAuth(opts: { enabled?: boolean } = {}) {
     }
   }, []);
 
-  const recheckSso = useCallback(async () => {
-    try {
-      const sso = await bridge.auth.checkSsoAuthorization(SSO_ORG);
-      setState((s) => ({ ...s, sso }));
-    } catch (e: unknown) {
-      setState((s) => ({ ...s, error: errMsg(e) }));
-    }
-  }, []);
-
-  return { ...state, ssoOrg: SSO_ORG, signIn, signOut, recheckSso };
+  return { ...state, signIn, signOut };
 }
 
 function errMsg(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === 'string') return e;
+  // Tauri command errors are serialized as `{ kind, message }` (see
+  // `apps/shell-tauri/src-tauri/src/auth/types.rs`).
+  if (e && typeof e === 'object' && 'message' in e) {
+    const m = (e as { message: unknown }).message;
+    if (typeof m === 'string') return m;
+  }
   try {
     return JSON.stringify(e);
   } catch {
