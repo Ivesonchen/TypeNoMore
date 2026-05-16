@@ -101,6 +101,24 @@ export function createTauriBridge(): NativeBridge {
       register: todo('hotkey.register'),
       unregister: todo('hotkey.unregister'),
       onEvent: () => () => {},
+      onStartDictation: (cb) => {
+        let unsub: Unsubscribe = () => {};
+        subscribe<unknown>(TauriEvents.HotkeyStartDictation, () => cb()).then(
+          (u) => {
+            unsub = u;
+          },
+        );
+        return () => unsub();
+      },
+      onStopDictation: (cb) => {
+        let unsub: Unsubscribe = () => {};
+        subscribe<unknown>(TauriEvents.HotkeyStopDictation, () => cb()).then(
+          (u) => {
+            unsub = u;
+          },
+        );
+        return () => unsub();
+      },
     },
     target: {
       snapshot: todo('target.snapshot'),

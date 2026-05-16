@@ -7,6 +7,7 @@
 use keyring::Entry;
 use serde::Serialize;
 use thiserror::Error;
+use tracing::{info, warn};
 
 const SERVICE: &str = "voice-dictation";
 
@@ -32,16 +33,40 @@ fn entry_for(key: &str) -> Result<Entry, SecretsError> {
 }
 
 pub fn set(key: &str, value: &str) -> Result<(), SecretsError> {
-    entry_for(key)?
-        .set_password(value)
-        .map_err(|e| SecretsError::Storage(e.to_string()))
+    let entry = entry_for(key)?;
+    match entry.set_password(value) {
+        Ok(()) => {
+            info!(
+                "secrets::set ok: service={SERVICE} account=secret:{key} value_len={}",
+                value.len()
+            );
+            Ok(())
+        }
+        Err(e) => {
+            warn!("secrets::set FAILED: service={SERVICE} account=secret:{key} err={e}");
+            Err(SecretsError::Storage(e.to_string()))
+        }
+    }
 }
 
 pub fn get(key: &str) -> Result<Option<String>, SecretsError> {
-    match entry_for(key)?.get_password() {
-        Ok(v) => Ok(Some(v)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(SecretsError::Storage(e.to_string())),
+    let entry = entry_for(key)?;
+    match entry.get_password() {
+        Ok(v) => {
+            info!(
+                "secrets::get ok: service={SERVICE} account=secret:{key} value_len={}",
+                v.len()
+            );
+            Ok(Some(v))
+        }
+        Err(keyring::Error::NoEntry) => {
+            info!("secrets::get NoEntry: service={SERVICE} account=secret:{key}");
+            Ok(None)
+        }
+        Err(e) => {
+            warn!("secrets::get FAILED: service={SERVICE} account=secret:{key} err={e}");
+            Err(SecretsError::Storage(e.to_string()))
+        }
     }
 }
 

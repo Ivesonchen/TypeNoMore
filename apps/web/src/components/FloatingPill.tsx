@@ -14,9 +14,10 @@
  * white space. Interactive children opt out individually.
  */
 
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ApiKeyProviderId } from '@voice-dictation/bridge';
 import { useRealtimeTranscription } from '../realtime/useRealtimeTranscription';
+import { bridge } from '../bridge/tauriBridge';
 import { MicIcon, MicOffIcon, SettingsIcon } from './Icon';
 
 interface Props {
@@ -54,6 +55,31 @@ export function FloatingPill({ provider, onOpenSettings }: Props) {
     if (!el) return;
     el.scrollLeft = el.scrollWidth;
   }, [finalText, partialText]);
+
+  // Wire the global hotkeys (Ctrl+D / Alt+S) to start/stop the realtime
+  // session. The hotkeys are registered system-wide by the Rust shell
+  // (see `tauri-plugin-global-shortcut` in lib.rs), so this listener also
+  // fires when the app window isn't focused — which is the whole point
+  // for a dictation tool. We use refs to access the latest start/stop
+  // closures without re-subscribing on every render.
+  const startRef = useRef(start);
+  const stopRef = useRef(stop);
+  startRef.current = start;
+  stopRef.current = stop;
+  useEffect(() => {
+    const unsubStart = bridge.hotkey.onStartDictation(() => {
+      console.log('[hotkey] Ctrl+D → start dictation');
+      void startRef.current();
+    });
+    const unsubStop = bridge.hotkey.onStopDictation(() => {
+      console.log('[hotkey] Alt+S → stop dictation');
+      void stopRef.current();
+    });
+    return () => {
+      unsubStart();
+      unsubStop();
+    };
+  }, []);
 
   const toggle = () => {
     if (status === 'connecting' || status === 'stopping') return;

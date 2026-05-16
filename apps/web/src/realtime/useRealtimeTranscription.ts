@@ -162,11 +162,22 @@ export function useRealtimeTranscription(
     let apiKey: string | null;
     let endpoint: string | null = null;
     try {
-      apiKey = await bridge.secrets.get(apiKeySecretName(provider));
+      const keyName = apiKeySecretName(provider);
+      const endpointName = apiKeyEndpointSecretName(provider);
+      console.log(
+        `[realtime] reading credentials: provider=${provider} ` +
+          `keyName=${JSON.stringify(keyName)}${providerRequiresEndpoint(provider) ? ` endpointName=${JSON.stringify(endpointName)}` : ''}`,
+      );
+      apiKey = await bridge.secrets.get(keyName);
       if (providerRequiresEndpoint(provider)) {
-        endpoint = await bridge.secrets.get(apiKeyEndpointSecretName(provider));
+        endpoint = await bridge.secrets.get(endpointName);
       }
+      console.log(
+        `[realtime] keychain → apiKey=${apiKey ? `<${apiKey.length} chars>` : 'null'} ` +
+          `endpoint=${endpoint ? JSON.stringify(endpoint) : 'null'}`,
+      );
     } catch (e) {
+      console.error('[realtime] keychain read failed:', e);
       setError(`Could not read credentials from keychain: ${errMsg(e)}`);
       setStatus('error');
       return;

@@ -123,6 +123,17 @@ export interface NativeBridge {
     register(accelerator: string, mode: HotkeyMode): Promise<HotkeyHandle>;
     unregister(handle: HotkeyHandle): Promise<void>;
     onEvent(cb: (e: HotkeyEvent) => void): Unsubscribe;
+    /**
+     * Fires when the user presses the hardcoded "start dictation" global
+     * shortcut (currently `Ctrl+D`). Works system-wide — the app window
+     * doesn't need to be focused.
+     */
+    onStartDictation(cb: () => void): Unsubscribe;
+    /**
+     * Fires when the user presses the hardcoded "stop dictation" global
+     * shortcut (currently `Alt+S`).
+     */
+    onStopDictation(cb: () => void): Unsubscribe;
   };
 
   target: {
@@ -279,6 +290,8 @@ export const TauriEvents = {
   DeviceFlowChallenge: 'auth://device-flow',
   AccountChanged: 'auth://account-changed',
   WhisperDownloadProgress: 'whisper://download-progress',
+  HotkeyStartDictation: 'hotkey://start-dictation',
+  HotkeyStopDictation: 'hotkey://stop-dictation',
 } as const;
 
 // ---------------------------------------------------------------------------
