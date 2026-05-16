@@ -58,9 +58,12 @@
 			{
 				"label": "Web: dev (Vite)",
 				"detail": "Start the React dev server on http://127.0.0.1:1420",
-				"type": "npm",
-				"script": "dev",
-				"path": "apps/web",
+				"type": "shell",
+				"command": "npm",
+				"args": ["run", "dev"],
+				"options": {
+					"cwd": "${workspaceFolder:🏠 Voice Dictation (root)}/apps/web"
+				},
 				"isBackground": true,
 				"presentation": {
 					"group": "dev",
@@ -90,9 +93,12 @@
 			{
 				"label": "Tauri: dev (Rust + Web)",
 				"detail": "Run the Tauri shell; this also starts the Vite dev server via beforeDevCommand.",
-				"type": "npm",
-				"script": "tauri:dev",
-				"path": "apps/shell-tauri",
+				"type": "shell",
+				"command": "npm",
+				"args": ["run", "tauri:dev"],
+				"options": {
+					"cwd": "${workspaceFolder:🏠 Voice Dictation (root)}/apps/shell-tauri"
+				},
 				"isBackground": true,
 				"presentation": {
 					"group": "dev",
@@ -125,11 +131,51 @@
 				}
 			},
 			{
+				"label": "Tauri: dev (Rust only, expects Vite already running)",
+				"detail": "Run only the Rust shell; assumes 'Web: dev (Vite)' is already serving http://127.0.0.1:1420. Used by the parallel compound task.",
+				"type": "shell",
+				"command": "npm",
+				"args": ["run", "tauri:dev:rust-only"],
+				"options": {
+					"cwd": "${workspaceFolder:🏠 Voice Dictation (root)}/apps/shell-tauri"
+				},
+				"isBackground": true,
+				"presentation": {
+					"group": "dev",
+					"panel": "dedicated",
+					"reveal": "always",
+					"clear": false
+				},
+				"problemMatcher": [
+					{
+						"owner": "rust",
+						"fileLocation": [
+							"relative",
+							"${workspaceFolder:🦀 Rust (src-tauri)}"
+						],
+						"pattern": {
+							"regexp": "^(warning|error)(?:\\[(.*)\\])?: (.*)$",
+							"severity": 1,
+							"code": 2,
+							"message": 3
+						},
+						"background": {
+							"activeOnStart": true,
+							"beginsPattern": "Compiling|Running",
+							"endsPattern": "Finished|Running `target"
+						}
+					}
+				]
+			},
+			{
 				"label": "Tauri: build",
 				"detail": "Produce a release build of the desktop shell.",
-				"type": "npm",
-				"script": "tauri:build",
-				"path": "apps/shell-tauri",
+				"type": "shell",
+				"command": "npm",
+				"args": ["run", "tauri:build"],
+				"options": {
+					"cwd": "${workspaceFolder:🏠 Voice Dictation (root)}/apps/shell-tauri"
+				},
 				"group": "build",
 				"presentation": {
 					"panel": "dedicated",
@@ -139,9 +185,12 @@
 			{
 				"label": "Web: build",
 				"detail": "Type-check and build the React app for production.",
-				"type": "npm",
-				"script": "build",
-				"path": "apps/web",
+				"type": "shell",
+				"command": "npm",
+				"args": ["run", "build"],
+				"options": {
+					"cwd": "${workspaceFolder:🏠 Voice Dictation (root)}/apps/web"
+				},
 				"group": "build",
 				"presentation": {
 					"panel": "dedicated",
@@ -150,9 +199,12 @@
 			},
 			{
 				"label": "Typecheck (all workspaces)",
-				"type": "npm",
-				"script": "typecheck",
-				"path": ".",
+				"type": "shell",
+				"command": "npm",
+				"args": ["run", "typecheck"],
+				"options": {
+					"cwd": "${workspaceFolder:🏠 Voice Dictation (root)}"
+				},
 				"group": "test",
 				"presentation": {
 					"panel": "dedicated",
@@ -161,10 +213,10 @@
 			},
 			{
 				"label": "Dev: Web + Rust (parallel)",
-				"detail": "Run Vite and Tauri side by side in separate terminals (alternative to Tauri's beforeDevCommand).",
+				"detail": "Run Vite and the Rust shell side by side in separate terminals (alternative to Tauri's beforeDevCommand).",
 				"dependsOn": [
 					"Web: dev (Vite)",
-					"Tauri: dev (Rust + Web)"
+					"Tauri: dev (Rust only, expects Vite already running)"
 				],
 				"dependsOrder": "parallel",
 				"problemMatcher": []

@@ -12,11 +12,19 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Voice Dictation",
-        "width": 880,
-        "height": 720,
+        "width": 720,
+        "height": 96,
+        "minWidth": 360,
+        "minHeight": 88,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "shadow": false,
+        "center": true
       }
     ],
     "security": {
@@ -34,7 +42,8 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "resources/*"
+      "resources/*",
+      "resources/whisper/**/*"
     ]
   }
 }

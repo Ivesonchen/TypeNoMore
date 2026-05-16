@@ -89,19 +89,32 @@ fn strip_comments(input: &str) -> String {
     out
 }
 
-/// Returns the username from `last_logged_in_user`, or `None` if the user
-/// is not signed in to the Copilot CLI.
+/// Returns the signed-in user login from the Copilot CLI config, or
+/// `None` if the user has never signed in. Handles both the current CLI
+/// schema (camelCase `lastLoggedInUser: { host, login }`) and the legacy
+/// snake_case `last_logged_in_user: "<login>"` string form as a fallback.
 pub fn current_user_login() -> Result<Option<String>, AuthError> {
     let Some(cfg) = read()? else { return Ok(None) };
+    // Current CLI: `lastLoggedInUser` is an object with a `login` field.
+    if let Some(login) = cfg
+        .get("lastLoggedInUser")
+        .and_then(|v| v.get("login"))
+        .and_then(|v| v.as_str())
+    {
+        return Ok(Some(login.to_owned()));
+    }
+    // Fallback for older CLI builds (and Cat Claw's reference impl).
     Ok(cfg
         .get("last_logged_in_user")
         .and_then(|v| v.as_str())
         .map(str::to_owned))
 }
 
-/// Removes the `logged_in_users` and `last_logged_in_user` keys (matches
-/// what Cat Claw does in `provider.ts::signOut`). Best-effort — if the file
-/// is missing we just return Ok.
+/// Removes the signed-in user keys from the Copilot CLI config so a
+/// subsequent launch doesn't auto-resume the previous session. Strips
+/// both the current camelCase keys (`lastLoggedInUser`, `loggedInUsers`)
+/// and the legacy snake_case ones for older CLI builds. Best-effort — if
+/// the file is missing we just return Ok.
 pub fn clear_logged_in_user() -> Result<(), AuthError> {
     let Some(path) = config_path() else {
         return Ok(());
@@ -115,8 +128,12 @@ pub fn clear_logged_in_user() -> Result<(), AuthError> {
     let obj = cfg.as_object_mut().ok_or_else(|| {
         AuthError::Internal("copilot config root is not a JSON object".into())
     })?;
-    obj.remove("logged_in_users");
+    // Current CLI schema.
+    obj.remove("lastLoggedInUser");
+    obj.remove("loggedInUsers");
+    // Legacy schema (and Cat Claw's reference impl).
     obj.remove("last_logged_in_user");
+    obj.remove("logged_in_users");
     let serialized = serde_json::to_string_pretty(&cfg)
         .map_err(|e| AuthError::Internal(format!("serialize copilot config: {e}")))?;
     if let Err(e) = fs::write(&path, serialized) {
@@ -149,5 +166,24 @@ mod tests {
         let input = "{\"url\":\"https://example.com/x\"}";
         let v = parse_json_with_comments(input).unwrap();
         assert_eq!(v["url"], "https://example.com/x");
+    }
+
+    /// Real-world shape the current Copilot CLI writes (May 2026).
+    #[test]
+    fn reads_current_camel_case_schema() {
+        let raw = r#"// User settings belong in settings.json.
+// This file is managed automatically.
+{
+  "firstLaunchAt": "2026-05-08T18:43:42.320Z",
+  "lastLoggedInUser": {
+    "host": "https://github.com",
+    "login": "xiaoqianchen_microsoft"
+  },
+  "loggedInUsers": [
+    { "host": "https://github.com", "login": "xiaoqianchen_microsoft" }
+  ]
+}"#;
+        let v = parse_json_with_comments(raw).unwrap();
+        assert_eq!(v["lastLoggedInUser"]["login"], "xiaoqianchen_microsoft");
     }
 }

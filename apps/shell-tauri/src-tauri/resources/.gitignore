@@ -6,3 +6,10 @@
 copilot
 copilot.exe
 copilot.app/
+
+# Populated at build time by ../scripts/install-whisper.mjs.
+# Downloads the whisper.cpp binary release + `ggml-base.en` model (~150 MB
+# total). Do NOT commit — let `npm run install-whisper` populate the
+# directory.
+whisper/
+

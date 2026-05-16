@@ -3,6 +3,7 @@ import type { MutableRefObject } from 'react';
 import {
   apiKeyEndpointSecretName,
   apiKeySecretName,
+  providerIsKeyless,
   providerRequiresEndpoint,
   type ApiKeyProviderId,
 } from '@voice-dictation/bridge';
@@ -17,6 +18,10 @@ import {
   startAzureSpeechTranscriber,
   type AzureSpeechTranscriber,
 } from './azureSpeech';
+import {
+  startWhisperLocalTranscriber,
+  type WhisperLocalTranscriber,
+} from './whisperLocal';
 
 export type RealtimeStatus =
   | 'idle'
@@ -28,6 +33,7 @@ export type RealtimeStatus =
 
 /** Providers that have a streaming-transcription backend wired up. */
 const SUPPORTED_PROVIDERS: ReadonlySet<ApiKeyProviderId> = new Set([
+  'whisperLocal',
   'openai',
   'azure',
 ]);
@@ -46,9 +52,10 @@ export interface UseRealtimeTranscriptionOptions {
 }
 
 interface ActiveSession {
-  kind: 'openai' | 'azure';
+  kind: 'openai' | 'azure' | 'whisperLocal';
   openai?: { tx: RealtimeTranscriber; mic: PcmStream };
   azure?: AzureSpeechTranscriber;
+  whisperLocal?: WhisperLocalTranscriber;
 }
 
 /**
@@ -94,6 +101,12 @@ export function useRealtimeTranscription(
       } catch {
         // ignore
       }
+    } else if (sess.kind === 'whisperLocal' && sess.whisperLocal) {
+      try {
+        await sess.whisperLocal.close();
+      } catch {
+        // ignore
+      }
     }
   }, []);
 
@@ -127,6 +140,22 @@ export function useRealtimeTranscription(
           'API key from the keychain). Run `npm run tauri:dev`.',
       );
       setStatus('error');
+      return;
+    }
+
+    // Keyless providers (currently just whisperLocal) skip the keychain
+    // lookup entirely — there's nothing saved to read.
+    if (providerIsKeyless(provider)) {
+      if (provider === 'whisperLocal') {
+        await startWhisperLocal({
+          language: opts.language,
+          sessionRef,
+          setStatus,
+          setError,
+          setFinalText,
+          setPartialText,
+        });
+      }
       return;
     }
 
@@ -340,6 +369,44 @@ async function startAzure(args: StartAzureArgs) {
     sessionRef.current = { kind: 'azure', azure };
   } catch (e) {
     setError(`Could not start Azure Speech recognition: ${errMsg(e)}`);
+    setStatus('error');
+  }
+}
+
+interface StartWhisperLocalArgs {
+  language: string | undefined;
+  sessionRef: MutableRefObject<ActiveSession | null>;
+  setStatus: (s: RealtimeStatus) => void;
+  setError: (e: string | null) => void;
+  setFinalText: (updater: (prev: string) => string) => void;
+  setPartialText: (text: string) => void;
+}
+
+async function startWhisperLocal(args: StartWhisperLocalArgs) {
+  const { language, sessionRef, setStatus, setError, setFinalText, setPartialText } =
+    args;
+
+  try {
+    const whisperLocal = await startWhisperLocalTranscriber({
+      ...(language ? { language } : {}),
+      onOpen: () => setStatus('listening'),
+      onCompleted: (text) => {
+        if (!text) return;
+        setStatus('listening');
+        setFinalText((prev) => (prev ? `${prev} ${text}`.trim() : text));
+        setPartialText('');
+      },
+      onError: (msg) => {
+        setError(msg);
+        setStatus('error');
+      },
+      onClose: () => {
+        // Session ended; the caller's stop() will flip status to 'idle'.
+      },
+    });
+    sessionRef.current = { kind: 'whisperLocal', whisperLocal };
+  } catch (e) {
+    setError(`Could not start local Whisper transcription: ${errMsg(e)}`);
     setStatus('error');
   }
 }

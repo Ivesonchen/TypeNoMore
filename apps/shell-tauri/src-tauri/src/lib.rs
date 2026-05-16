@@ -7,6 +7,7 @@ mod cli_path;
 mod commands;
 mod copilot;
 mod secrets;
+mod whisper;
 
 use tauri::Manager;
 
@@ -24,9 +25,10 @@ pub fn run() {
         .setup(|app| {
             // One AuthService instance, shared across all command invocations.
             let handle = app.handle().clone();
-            let auth = auth::AuthService::new(handle);
+            let auth = auth::AuthService::new(handle.clone());
             app.manage(auth);
             app.manage(copilot::CopilotService::new());
+            app.manage(whisper::WhisperService::new(handle));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -40,6 +42,14 @@ pub fn run() {
             commands::secrets_set,
             commands::secrets_get,
             commands::secrets_delete,
+            commands::whisper_transcribe,
+            commands::whisper_status,
+            commands::whisper_list_models,
+            commands::whisper_set_active_model,
+            commands::whisper_download_model,
+            commands::whisper_list_compute_modes,
+            commands::whisper_set_active_compute,
+            commands::whisper_download_compute_runtime,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Voice Dictation shell");

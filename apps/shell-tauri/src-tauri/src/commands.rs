@@ -8,6 +8,10 @@ use crate::copilot::{
     CompleteRequest, CompleteResponse, CopilotError, CopilotService, CopilotStatus,
 };
 use crate::secrets::{self, SecretsError};
+use crate::whisper::{
+    ComputeInfo, ModelInfo, TranscribeRequest, TranscribeResponse, WhisperError, WhisperService,
+    WhisperStatus,
+};
 
 #[tauri::command]
 pub async fn auth_sign_in_with_github(
@@ -75,4 +79,61 @@ pub fn secrets_get(key: String) -> Result<Option<String>, SecretsError> {
 #[tauri::command]
 pub fn secrets_delete(key: String) -> Result<(), SecretsError> {
     secrets::delete(&key)
+}
+
+#[tauri::command]
+pub async fn whisper_transcribe(
+    svc: State<'_, WhisperService>,
+    request: TranscribeRequest,
+) -> Result<TranscribeResponse, WhisperError> {
+    svc.transcribe(request).await
+}
+
+#[tauri::command]
+pub async fn whisper_status(svc: State<'_, WhisperService>) -> Result<WhisperStatus, ()> {
+    Ok(svc.status().await)
+}
+
+#[tauri::command]
+pub async fn whisper_list_models(svc: State<'_, WhisperService>) -> Result<Vec<ModelInfo>, ()> {
+    Ok(svc.list_models().await)
+}
+
+#[tauri::command]
+pub async fn whisper_set_active_model(
+    svc: State<'_, WhisperService>,
+    id: String,
+) -> Result<(), WhisperError> {
+    svc.set_active_model(id).await
+}
+
+#[tauri::command]
+pub async fn whisper_download_model(
+    svc: State<'_, WhisperService>,
+    id: String,
+) -> Result<(), WhisperError> {
+    svc.download_model(id).await
+}
+
+#[tauri::command]
+pub async fn whisper_list_compute_modes(
+    svc: State<'_, WhisperService>,
+) -> Result<Vec<ComputeInfo>, ()> {
+    Ok(svc.list_compute_modes().await)
+}
+
+#[tauri::command]
+pub async fn whisper_set_active_compute(
+    svc: State<'_, WhisperService>,
+    id: String,
+) -> Result<(), WhisperError> {
+    svc.set_active_compute(id).await
+}
+
+#[tauri::command]
+pub async fn whisper_download_compute_runtime(
+    svc: State<'_, WhisperService>,
+    id: String,
+) -> Result<(), WhisperError> {
+    svc.download_compute_runtime(id).await
 }

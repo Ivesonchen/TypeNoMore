@@ -107,6 +107,84 @@ The **Live transcription** card streams the microphone in real time:
   continuous-recognition mode against the endpoint you saved. Partial
   results come from `recognizing`, finals from `recognized`.
 
+## Running every project in this workspace
+
+This repo is an npm-workspaces monorepo with three packages. Every command below assumes you've run `npm install` once at the repo root (`c:\Users\repo\keyless`) — that single install hydrates every workspace.
+
+| Workspace | Path | What it is | How to start it |
+|---|---|---|---|
+| `@voice-dictation/web` | `apps/web` | React 18 + Vite + TS renderer (UI, audio capture, STT clients) | `npm run dev` (root) → Vite on http://127.0.0.1:1420 |
+| `@voice-dictation/shell-tauri` | `apps/shell-tauri` | Tauri 2 native shell (Rust) — auth, keychain, IPC commands | `npm run tauri:dev` (root) → boots Vite **and** the desktop window |
+| `@voice-dictation/bridge` | `packages/bridge` | Shared TS types (no runtime; consumed by `web`) | No dev server — `npm --workspace packages/bridge run typecheck` |
+
+### From the repo root (recommended)
+
+```powershell
+# one-time
+npm install
+
+# full app (desktop shell + dev server)  ← default workflow
+npm run tauri:dev
+
+# just the web app, in a normal browser tab  (auth + shell features disabled)
+npm run dev
+
+# production builds
+npm run build           # web only → apps/web/dist/
+npm run tauri:build     # full desktop installer → apps/shell-tauri/src-tauri/target/release/bundle/
+
+# type-check every workspace (web + bridge; shell is a no-op)
+npm run typecheck
+```
+
+> `npm run tauri:dev` is the only command you normally need. Tauri's `beforeDevCommand` (in [`apps/shell-tauri/src-tauri/tauri.conf.json`](apps/shell-tauri/src-tauri/tauri.conf.json)) starts Vite for you, then `cargo` builds the Rust shell and opens the desktop window pointing at http://127.0.0.1:1420.
+
+### Per-workspace commands
+
+If you'd rather invoke a workspace directly (e.g. running two terminals side-by-side, or VS Code's task picker):
+
+```powershell
+# apps/web — Vite dev server only
+npm --workspace apps/web run dev
+npm --workspace apps/web run build
+npm --workspace apps/web run preview      # serves the built dist on :1420
+npm --workspace apps/web run typecheck
+
+# apps/shell-tauri — Tauri 2 shell (Rust)
+npm --workspace apps/shell-tauri run prepare-copilot-cli   # copies @github/copilot-* binary into resources/
+npm --workspace apps/shell-tauri run tauri:dev             # runs prepare-copilot-cli + tauri dev
+npm --workspace apps/shell-tauri run tauri:build           # runs prepare-copilot-cli + tauri build
+
+# packages/bridge — shared types
+npm --workspace packages/bridge run typecheck
+```
+
+### Using the VS Code tasks
+
+The multi-root workspace ([`voice-dictation.code-workspace`](voice-dictation.code-workspace)) ships these tasks (**Terminal → Run Task…**):
+
+- **Web: dev (Vite)** — background task, runs Vite from `apps/web`.
+- **Tauri: dev (Rust + Web)** — background task, runs `npm run tauri:dev` from `apps/shell-tauri` (Tauri starts Vite itself via `beforeDevCommand`). Auto-launches on folder open via `runOptions.runOn`.
+- **Tauri: dev (Rust only, expects Vite already running)** — background task that runs `tauri dev` with `beforeDevCommand` neutered via `src-tauri/tauri.dev-no-before.conf.json`. Used as the Rust half of the parallel compound task; assumes Vite is already serving :1420 in another terminal.
+- **Dev: Web + Rust (parallel)** — compound task: runs **Web: dev (Vite)** + **Tauri: dev (Rust only…)** side-by-side so you see Vite and Rust logs in separate terminals.
+- **Web: build**, **Tauri: build** — production builds.
+- **Typecheck (all workspaces)** — root `npm run typecheck`.
+
+> All tasks use `"type": "shell"` with an explicit `options.cwd` rooted on `${workspaceFolder:🏠 Voice Dictation (root)}`. The earlier `"type": "npm"` + `"path": "apps/web"` form does not resolve in a multi-root `.code-workspace` (the npm provider can't disambiguate `apps/web` when it's also a registered workspace folder) and produced "didn't contribute a task" errors.
+
+### First-run checklist
+
+1. Install [Node.js ≥ 20](https://nodejs.org/) and the stable [Rust toolchain](https://rustup.rs/).
+2. Install Tauri 2 system deps for your OS — https://v2.tauri.app/start/prerequisites/.
+3. **Windows only:** make sure WebView2 + MSVC build tools are present (both come with recent VS / VS Build Tools installs).
+4. *(Optional — only for GitHub OAuth sign-in)* set `GITHUB_OAUTH_CLIENT_ID` **before** the first `tauri:dev`/`tauri:build`; the Rust crate reads it via `option_env!` at compile time. See the [GitHub OAuth App](#one-time-register-the-github-oauth-app-only-if-using-github-mode) section above.
+5. `npm install` at the repo root.
+6. `npm run tauri:dev`.
+
+### Note on the `🐱 Cat Claw (reference)` workspace folder
+
+`c:\Users\repo\cat_claw` is included in the multi-root workspace as **read-only reference material** for the Electron-based sibling app. It is a separate project with its own toolchain (`pnpm`, Electron, Playwright) and is **not** built or started as part of Voice Dictation. See its own [`CLAUDE.md`](../cat_claw/CLAUDE.md) for that project's commands.
+
 Pick the provider in the API key card; the live card follows your selection.
 
 ### GitHub OAuth mode

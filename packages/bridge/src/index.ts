@@ -193,6 +193,55 @@ export interface NativeBridge {
     complete(req: CopilotCompleteRequest): Promise<CopilotCompleteResponse>;
   };
 
+  whisper: {
+    /**
+     * Reports whether the local whisper.cpp sidecar (binary + active
+     * model) is reachable on disk. Cheap; safe to call on every render
+     * of the settings panel.
+     */
+    status(): Promise<WhisperStatus>;
+    /**
+     * Transcribes a short PCM16 chunk locally via the bundled
+     * `whisper-server` HTTP sidecar. The chunk should be no longer than
+     * ~30s; the renderer drives streaming by submitting overlapping or
+     * sequential chunks every few seconds.
+     *
+     * Throws `WhisperError` (`{ kind, message }`) on failure.
+     */
+    transcribe(req: WhisperTranscribeRequest): Promise<WhisperTranscribeResponse>;
+    /** Lists all known models with their installed/active state. */
+    listModels(): Promise<WhisperModelInfo[]>;
+    /**
+     * Sets the model the next transcribe call will use. Fails if the
+     * model isn't installed (call `downloadModel` first).
+     */
+    setActiveModel(id: string): Promise<void>;
+    /**
+     * Downloads a model into the app-data directory. Emits
+     * `WhisperDownloadProgress` events while the download runs; the
+     * Promise resolves once the file is fully written and validated.
+     */
+    downloadModel(id: string): Promise<void>;
+    /** Lists the available compute runtimes (CPU + downloadable accelerators). */
+    listComputeModes(): Promise<WhisperComputeInfo[]>;
+    /**
+     * Sets which compute runtime the next transcribe call will use.
+     * Fails if the runtime isn't installed (call `downloadComputeRuntime`).
+     */
+    setActiveCompute(id: string): Promise<void>;
+    /**
+     * Downloads + extracts a compute runtime (e.g. the CUDA build) into
+     * the app-data directory. Same event channel as model downloads, but
+     * the `kind` field is `'runtime'`.
+     */
+    downloadComputeRuntime(id: string): Promise<void>;
+    /**
+     * Subscribes to download-progress events for any active download
+     * (model **or** runtime). Inspect the `kind` field to distinguish.
+     */
+    onDownloadProgress(cb: (e: WhisperDownloadProgress) => void): Unsubscribe;
+  };
+
   app: {
     setAutoLaunch(enabled: boolean): Promise<void>;
     showHud(state: HudState): Promise<void>;
@@ -216,11 +265,20 @@ export const TauriCommands = {
   SecretsSet: 'secrets_set',
   SecretsGet: 'secrets_get',
   SecretsDelete: 'secrets_delete',
+  WhisperTranscribe: 'whisper_transcribe',
+  WhisperStatus: 'whisper_status',
+  WhisperListModels: 'whisper_list_models',
+  WhisperSetActiveModel: 'whisper_set_active_model',
+  WhisperDownloadModel: 'whisper_download_model',
+  WhisperListComputeModes: 'whisper_list_compute_modes',
+  WhisperSetActiveCompute: 'whisper_set_active_compute',
+  WhisperDownloadComputeRuntime: 'whisper_download_compute_runtime',
 } as const;
 
 export const TauriEvents = {
   DeviceFlowChallenge: 'auth://device-flow',
   AccountChanged: 'auth://account-changed',
+  WhisperDownloadProgress: 'whisper://download-progress',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -254,17 +312,34 @@ export interface CopilotStatus {
 }
 
 /**
- * Stable IDs for STT providers that accept a BYO API key.
+ * Stable IDs for STT providers.
  *
- * - `openai`        — OpenAI public API (api.openai.com).
- * - `azure`         — Azure Speech (Cognitive Services subscription key).
- * - `azureOpenAI`   — Azure OpenAI / Azure AI Foundry deployment. Requires
- *                     an additional `endpoint` URL (e.g.
- *                     `https://<resource>.openai.azure.com`) alongside the key.
- *                     See https://github.com/openai/openai-node `AzureOpenAI`.
- * - `deepgram`      — Deepgram.
+ * - `whisperLocal` — Local whisper.cpp (`ggml-base.en`) shipped inside the
+ *                    desktop app. No API key, no network. Default for users
+ *                    who only have a GitHub Copilot subscription (the
+ *                    Copilot API itself does not expose any speech endpoint).
+ * - `openai`       — OpenAI public API (api.openai.com).
+ * - `azure`        — Azure Speech (Cognitive Services subscription key).
+ * - `azureOpenAI`  — Azure OpenAI / Azure AI Foundry deployment. Requires
+ *                    an additional `endpoint` URL (e.g.
+ *                    `https://<resource>.openai.azure.com`) alongside the key.
+ *                    See https://github.com/openai/openai-node `AzureOpenAI`.
+ * - `deepgram`     — Deepgram.
  */
-export type ApiKeyProviderId = 'openai' | 'azure' | 'azureOpenAI' | 'deepgram';
+export type ApiKeyProviderId =
+  | 'whisperLocal'
+  | 'openai'
+  | 'azure'
+  | 'azureOpenAI'
+  | 'deepgram';
+
+/** Providers that don't require a saved API key (free / built-in). */
+export const KEYLESS_PROVIDERS: readonly ApiKeyProviderId[] = ['whisperLocal'];
+
+/** True if the provider has no API key (and thus no keychain entry). */
+export function providerIsKeyless(id: ApiKeyProviderId): boolean {
+  return KEYLESS_PROVIDERS.includes(id);
+}
 
 /** Builds the keychain key used by `bridge.secrets` for a given provider. */
 export function apiKeySecretName(providerId: ApiKeyProviderId): string {
@@ -291,4 +366,86 @@ export const PROVIDERS_REQUIRING_ENDPOINT: readonly ApiKeyProviderId[] = [
 /** True if the given provider needs a user-supplied endpoint URL. */
 export function providerRequiresEndpoint(id: ApiKeyProviderId): boolean {
   return PROVIDERS_REQUIRING_ENDPOINT.includes(id);
+}
+
+// ---------------------------------------------------------------------------
+// Local Whisper (whisper.cpp `ggml-base.en` shipped as a sidecar)
+// ---------------------------------------------------------------------------
+
+export interface WhisperTranscribeRequest {
+  /** Base64-encoded little-endian PCM16 mono samples. */
+  pcmBase64: string;
+  /** Sample rate of the input PCM, in Hz. Whisper expects 16000. */
+  sampleRate: number;
+  /** Optional language hint (e.g. `'en'`). Defaults to `'en'`. */
+  language?: string;
+}
+
+export interface WhisperTranscribeResponse {
+  /** Recognised text, trimmed. */
+  text: string;
+}
+
+export interface WhisperStatus {
+  /** True once both binary and the **active** model are reachable on disk. */
+  available: boolean;
+  binaryPath?: string;
+  /** Path to the currently-active model file, if installed. */
+  activeModelPath?: string;
+  /** Stable id of the active model (e.g. `'base.en'`). */
+  activeModelId: string;
+  /** Stable id of the active compute runtime (`'cpu'` | `'cuda'`). */
+  activeCompute: string;
+  /** True if the persistent whisper-server is up and ready for the active model/runtime. */
+  serverReady: boolean;
+  /** Set when either probe failed; surfaces the cause to the UI. */
+  error?: string;
+}
+
+export interface WhisperModelInfo {
+  /** Stable id used in bridge calls. */
+  id: string;
+  displayName: string;
+  description: string;
+  /** Expected on-disk size in bytes. */
+  sizeBytes: number;
+  /** True if this model ships with the installer. */
+  bundled: boolean;
+  /** True if the model file is currently on disk (bundled or downloaded). */
+  installed: boolean;
+  /** True if a download is currently in flight for this model. */
+  downloading: boolean;
+  /** True if this is the model the next transcribe call will use. */
+  isActive: boolean;
+  /** Resolved path to the installed file (bundled or app-data). */
+  installedPath?: string;
+}
+
+export interface WhisperComputeInfo {
+  /** Stable id (`'cpu'` | `'cuda'`). */
+  id: string;
+  displayName: string;
+  description: string;
+  /** True if no download is required (`cpu` ships with the installer). */
+  bundled: boolean;
+  /** True if the runtime binaries are reachable on disk. */
+  installed: boolean;
+  /** True if a runtime download is currently in flight. */
+  downloading: boolean;
+  /** True if this is the runtime the next transcribe call will use. */
+  isActive: boolean;
+  /** Size of the download zip in bytes; `0` for bundled runtimes. */
+  sizeBytes: number;
+}
+
+export interface WhisperDownloadProgress {
+  /** `'model'` for weights downloads, `'runtime'` for compute-runtime zips. */
+  kind: 'model' | 'runtime' | string;
+  /** Model id (e.g. `'medium.en'`) or runtime id (e.g. `'cuda'`). */
+  assetId: string;
+  bytesDownloaded: number;
+  totalBytes: number;
+  /** `'downloading'` | `'completed'` | `'failed'`. */
+  phase: string;
+  error?: string;
 }

@@ -3,6 +3,7 @@ import type { ApiKeyProviderId } from '@voice-dictation/bridge';
 import { useApiKey } from './useApiKey';
 
 const PROVIDER_LABELS: Record<ApiKeyProviderId, string> = {
+  whisperLocal: 'Local Whisper',
   openai: 'OpenAI',
   azure: 'Azure Speech',
   azureOpenAI: 'Azure OpenAI / Foundry',
@@ -10,6 +11,8 @@ const PROVIDER_LABELS: Record<ApiKeyProviderId, string> = {
 };
 
 const PROVIDER_HINTS: Record<ApiKeyProviderId, string> = {
+  whisperLocal:
+    'Bundled whisper.cpp ggml-base.en model. No API key required.',
   openai: 'Starts with "sk-…". Get one at platform.openai.com/api-keys.',
   azure:
     'Subscription key + endpoint URL from your Azure AI Speech resource ' +

@@ -27,12 +27,19 @@ export interface PcmStreamOptions {
   onFrame: (pcm16: Int16Array) => void;
   /** Optional: live RMS level in [0, 1] for HUD/meter UI. */
   onLevel?: (level: number) => void;
+  /**
+   * Output sample rate in Hz. Defaults to 24000 (OpenAI Realtime's expected
+   * input format). Whisper.cpp expects 16000; other paths can request
+   * whatever they need and we'll resample.
+   */
+  sampleRate?: number;
 }
 
-const TARGET_SAMPLE_RATE = 24_000;
+const DEFAULT_SAMPLE_RATE = 24_000;
 const FRAME_SIZE = 2048; // ~85 ms @ 24 kHz — small enough for snappy turn-taking
 
 export async function startPcmStream(opts: PcmStreamOptions): Promise<PcmStream> {
+  const targetRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       channelCount: 1,
@@ -42,11 +49,11 @@ export async function startPcmStream(opts: PcmStreamOptions): Promise<PcmStream>
     },
   });
 
-  // Some browsers/devices reject an exact 24 kHz request; in that case we let
-  // the AudioContext pick its native rate and downsample below.
+  // Some browsers/devices reject an exact target sample-rate request; in that
+  // case we let the AudioContext pick its native rate and downsample below.
   let ctx: AudioContext;
   try {
-    ctx = new AudioContext({ sampleRate: TARGET_SAMPLE_RATE });
+    ctx = new AudioContext({ sampleRate: targetRate });
   } catch {
     ctx = new AudioContext();
   }
@@ -54,15 +61,15 @@ export async function startPcmStream(opts: PcmStreamOptions): Promise<PcmStream>
   const source = ctx.createMediaStreamSource(stream);
   const processor = ctx.createScriptProcessor(FRAME_SIZE, 1, 1);
 
-  // Resampler state — only used if the context's actual sample rate isn't 24k.
-  const ratio = ctx.sampleRate / TARGET_SAMPLE_RATE;
+  // Resampler state — only used if the context's actual sample rate isn't the target.
+  const ratio = ctx.sampleRate / targetRate;
   let resampleAcc = 0;
 
   processor.onaudioprocess = (e) => {
     const input = e.inputBuffer.getChannelData(0);
 
     let pcm: Int16Array;
-    if (Math.abs(ctx.sampleRate - TARGET_SAMPLE_RATE) < 1) {
+    if (Math.abs(ctx.sampleRate - targetRate) < 1) {
       pcm = floatToPcm16(input);
     } else {
       // Crude linear resampler. Fine for speech; we can swap in a sinc

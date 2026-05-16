@@ -4,8 +4,10 @@
   "private": true,
   "scripts": {
     "prepare-copilot-cli": "node scripts/copy-copilot-cli.mjs",
-    "tauri:dev": "npm run prepare-copilot-cli && tauri dev",
-    "tauri:build": "npm run prepare-copilot-cli && tauri build",
+    "install-whisper": "node scripts/install-whisper.mjs",
+    "tauri:dev": "npm run prepare-copilot-cli && npm run install-whisper && tauri dev",
+    "tauri:dev:rust-only": "npm run prepare-copilot-cli && npm run install-whisper && tauri dev --config src-tauri/tauri.dev-no-before.conf.json",
+    "tauri:build": "npm run prepare-copilot-cli && npm run install-whisper && tauri build",
     "typecheck": "echo no-op"
   },
   "devDependencies": {

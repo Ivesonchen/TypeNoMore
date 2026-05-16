@@ -1,0 +1,31 @@
+# Cross-platform line endings.
+#
+# Default: every text file gets LF in the index (and in checkouts on
+# Unix). Files that are *only* meaningful with CRLF — Windows batch
+# scripts, PowerShell — are pinned explicitly.
+#
+# This avoids the recurring "LF would be replaced by CRLF" prompt on
+# Windows when contributors haven't set `core.autocrlf false` locally.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets — never diff or convert.
+*.bin binary
+*.dll binary
+*.exe binary
+*.gif binary
+*.icns binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.node binary
+*.pdf binary
+*.png binary
+*.provisionprofile binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.zip binary

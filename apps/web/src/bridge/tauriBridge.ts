@@ -16,6 +16,12 @@ import type {
   SsoStatus,
   TokenAudience,
   Unsubscribe,
+  WhisperComputeInfo,
+  WhisperDownloadProgress,
+  WhisperModelInfo,
+  WhisperStatus,
+  WhisperTranscribeRequest,
+  WhisperTranscribeResponse,
 } from '@voice-dictation/bridge';
 import { TauriCommands, TauriEvents } from '@voice-dictation/bridge';
 
@@ -145,6 +151,35 @@ export function createTauriBridge(): NativeBridge {
         invoke<CopilotCompleteResponse>(TauriCommands.CopilotComplete, {
           request: req,
         }),
+    },
+    whisper: {
+      status: () => invoke<WhisperStatus>(TauriCommands.WhisperStatus),
+      transcribe: (req: WhisperTranscribeRequest) =>
+        invoke<WhisperTranscribeResponse>(TauriCommands.WhisperTranscribe, {
+          request: req,
+        }),
+      listModels: () =>
+        invoke<WhisperModelInfo[]>(TauriCommands.WhisperListModels),
+      setActiveModel: (id: string) =>
+        invoke<void>(TauriCommands.WhisperSetActiveModel, { id }),
+      downloadModel: (id: string) =>
+        invoke<void>(TauriCommands.WhisperDownloadModel, { id }),
+      listComputeModes: () =>
+        invoke<WhisperComputeInfo[]>(TauriCommands.WhisperListComputeModes),
+      setActiveCompute: (id: string) =>
+        invoke<void>(TauriCommands.WhisperSetActiveCompute, { id }),
+      downloadComputeRuntime: (id: string) =>
+        invoke<void>(TauriCommands.WhisperDownloadComputeRuntime, { id }),
+      onDownloadProgress: (cb) => {
+        let unsub: Unsubscribe = () => {};
+        subscribe<WhisperDownloadProgress>(
+          TauriEvents.WhisperDownloadProgress,
+          cb,
+        ).then((u) => {
+          unsub = u;
+        });
+        return () => unsub();
+      },
     },
     app: {
       setAutoLaunch: todo('app.setAutoLaunch'),

@@ -6,6 +6,7 @@ const PROVIDER_KEY = 'auth.apiKey.providerId';
 
 const VALID_MODES: AuthMode[] = ['apiKey', 'github'];
 const VALID_PROVIDERS: ApiKeyProviderId[] = [
+  'whisperLocal',
   'openai',
   'azure',
   'azureOpenAI',
@@ -31,7 +32,7 @@ function readProvider(): ApiKeyProviderId {
   } catch {
     // ignore
   }
-  return 'openai';
+  return 'whisperLocal';
 }
 
 /**
