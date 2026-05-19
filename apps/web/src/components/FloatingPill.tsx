@@ -14,18 +14,31 @@
  * white space. Interactive children opt out individually.
  */
 
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ApiKeyProviderId } from '@voice-dictation/bridge';
 import { useRealtimeTranscription } from '../realtime/useRealtimeTranscription';
 import { bridge } from '../bridge/tauriBridge';
-import { MicIcon, MicOffIcon, SettingsIcon } from './Icon';
+import {
+  CollapseIcon,
+  CopyIcon,
+  MicIcon,
+  MicOffIcon,
+  SettingsIcon,
+} from './Icon';
 
 interface Props {
   provider: ApiKeyProviderId;
+  expanded: boolean;
+  onToggleExpand: () => void;
   onOpenSettings: () => void;
 }
 
-export function FloatingPill({ provider, onOpenSettings }: Props) {
+export function FloatingPill({
+  provider,
+  expanded,
+  onToggleExpand,
+  onOpenSettings,
+}: Props) {
   const {
     status,
     error,
@@ -41,27 +54,23 @@ export function FloatingPill({ provider, onOpenSettings }: Props) {
     language: 'en-US',
   });
 
-  // Auto-scroll the transcript to the right so the latest words stay visible
-  // even when the text overflows the pill's fixed width.
+  // Auto-scroll the transcript to the right (collapsed) or bottom (expanded)
+  // so the latest words stay visible as new content streams in.
   //
-  // This MUST run after the new text is in the DOM (otherwise scrollWidth is
-  // the previous value and we end up showing stale content with the latest
-  // words clipped off the right edge). useLayoutEffect runs synchronously
-  // after the commit phase, so the browser never has a chance to paint the
+  // This MUST run after the new text is in the DOM. useLayoutEffect runs
+  // synchronously after the commit phase, so the browser never paints the
   // un-scrolled state.
   const textRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = textRef.current;
     if (!el) return;
-    el.scrollLeft = el.scrollWidth;
-  }, [finalText, partialText]);
+    if (expanded) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, [finalText, partialText, expanded]);
 
-  // Wire the global hotkeys (Ctrl+D / Alt+S) to start/stop the realtime
-  // session. The hotkeys are registered system-wide by the Rust shell
-  // (see `tauri-plugin-global-shortcut` in lib.rs), so this listener also
-  // fires when the app window isn't focused — which is the whole point
-  // for a dictation tool. We use refs to access the latest start/stop
-  // closures without re-subscribing on every render.
   const startRef = useRef(start);
   const stopRef = useRef(stop);
   startRef.current = start;
@@ -90,9 +99,40 @@ export function FloatingPill({ provider, onOpenSettings }: Props) {
   const recording = isRunning && status !== 'connecting';
   const transcript = (finalText + (partialText ? ' ' + partialText : '')).trim();
 
+  // Brief "Copied!" affordance after a successful copy.
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const id = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(id);
+  }, [copied]);
+
+  const handleCopy = useCallback(async () => {
+    if (!transcript) return;
+    try {
+      await navigator.clipboard.writeText(transcript);
+      setCopied(true);
+    } catch (err) {
+      console.warn('[copy] clipboard write failed', err);
+    }
+  }, [transcript]);
+
+  // Clicking the transcript area toggles expansion. Stops propagation so the
+  // click doesn't also trigger the drag region or other parents.
+  const handleTranscriptClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onToggleExpand();
+  };
+
   return (
-    <div className="app-pill-root" data-tauri-drag-region>
-      <div className="pill" data-tauri-drag-region>
+    <div
+      className={`app-pill-root${expanded ? ' app-pill-root--expanded' : ''}`}
+      data-tauri-drag-region
+    >
+      <div
+        className={`pill${expanded ? ' pill--expanded' : ''}`}
+        data-tauri-drag-region
+      >
         <button
           type="button"
           className={`pill__mic${recording ? ' pill__mic--recording' : ''}`}
@@ -103,19 +143,63 @@ export function FloatingPill({ provider, onOpenSettings }: Props) {
           data-tauri-drag-region="false"
         >
           <span className="pill__mic-grid" aria-hidden />
-          {recording ? <MicOffIcon size={28} /> : <MicIcon size={28} />}
+          {recording ? <MicOffIcon size={20} /> : <MicIcon size={20} />}
         </button>
 
         <div className="pill__transcript" data-tauri-drag-region>
+          {expanded && (
+            <div className="pill__transcript-header" data-tauri-drag-region="false">
+              <span className="pill__transcript-label">Transcription</span>
+              <div className="pill__status">
+                <span
+                  className={`pill__rec-dot${recording ? '' : ' pill__rec-dot--idle'}`}
+                  aria-label={recording ? 'Recording' : 'Idle'}
+                  title={recording ? 'Recording' : 'Idle'}
+                />
+                <span className="pill__rec-label">
+                  {recording ? 'Live' : 'Idle'}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onToggleExpand}
+                  aria-label="Collapse transcription"
+                  title="Collapse"
+                >
+                  <CollapseIcon size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onOpenSettings}
+                  aria-label="Open settings"
+                >
+                  <SettingsIcon size={20} />
+                </button>
+              </div>
+            </div>
+          )}
+
           <div
             ref={textRef}
             className={
-              transcript || isRunning
+              (transcript
                 ? 'pill__transcript-text'
-                : 'pill__transcript-text placeholder'
+                : 'pill__transcript-text placeholder') +
+              (expanded ? ' pill__transcript-text--expanded' : '')
             }
             aria-live="polite"
-            data-tauri-drag-region
+            onClick={handleTranscriptClick}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onToggleExpand();
+              }
+            }}
+            title={expanded ? 'Click to collapse' : 'Click to expand'}
+            data-tauri-drag-region="false"
           >
             {transcript ? (
               <>
@@ -128,32 +212,48 @@ export function FloatingPill({ provider, onOpenSettings }: Props) {
                 )}
               </>
             ) : isRunning ? (
-              'Listening — start speaking…'
+              'Listening…'
             ) : error ? (
               error
             ) : !isSupported ? (
-              'Live transcription needs OpenAI or Azure Speech — open settings.'
+              'Open settings to add an API key.'
             ) : (
-              'Tap the mic to start dictating.'
+              'Tap mic to dictate.'
             )}
           </div>
 
-          <div className="pill__status" data-tauri-drag-region="false">
-            <span
-              className={`pill__rec-dot${recording ? '' : ' pill__rec-dot--idle'}`}
-              aria-label={recording ? 'Recording' : 'Idle'}
-              title={recording ? 'Recording' : 'Idle'}
-            />
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onOpenSettings}
-              aria-label="Open settings"
-              data-tauri-drag-region="false"
-            >
-              <SettingsIcon size={20} />
-            </button>
-          </div>
+          {expanded && (
+            <div className="pill__copy-footer" data-tauri-drag-region="false">
+              <button
+                type="button"
+                className={`icon-btn${copied ? ' icon-btn--success' : ''}`}
+                onClick={handleCopy}
+                disabled={!transcript}
+                aria-label="Copy transcription"
+                title={copied ? 'Copied!' : 'Copy transcription'}
+              >
+                <CopyIcon size={18} />
+              </button>
+            </div>
+          )}
+
+          {!expanded && (
+            <div className="pill__status" data-tauri-drag-region="false">
+              <span
+                className={`pill__rec-dot${recording ? '' : ' pill__rec-dot--idle'}`}
+                aria-label={recording ? 'Recording' : 'Idle'}
+                title={recording ? 'Recording' : 'Idle'}
+              />
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={onOpenSettings}
+                aria-label="Open settings"
+              >
+                <SettingsIcon size={20} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

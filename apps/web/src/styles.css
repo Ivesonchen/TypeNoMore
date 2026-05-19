@@ -43,8 +43,10 @@
     0 4px 12px rgba(0, 0, 0, 0.08);
 
   color-scheme: light;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    'Helvetica Neue', Arial, sans-serif;
+  /* Apple's system stack: San Francisco on macOS/iOS, with sensible
+     cross-platform fallbacks so Windows/Linux still render cleanly. */
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display',
+    'Helvetica Neue', Helvetica, Arial, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
   line-height: 1.45;
   color: var(--on-surface);
@@ -105,10 +107,14 @@ a {
 .app-pill-root {
   width: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 0;
   box-sizing: border-box;
+}
+
+.app-pill-root--expanded {
+  height: 100vh;
 }
 
 .pill {
@@ -116,26 +122,40 @@ a {
   display: flex;
   align-items: center;
   width: 100%;
-  max-width: 704px;
-  height: 80px;
-  padding: 8px 20px 8px 8px;
+  max-width: 493px;
+  height: 56px;
+  padding: 6px 14px 6px 6px;
   box-sizing: border-box;
-  border-radius: var(--radius-pill);
+  border-radius: 28px;
   background: rgba(255, 255, 255, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.55);
   box-shadow: var(--shadow-pill);
   backdrop-filter: blur(20px) saturate(1.1);
   -webkit-backdrop-filter: blur(20px) saturate(1.1);
-  gap: 16px;
+  gap: 11px;
+  transition: border-radius 280ms cubic-bezier(0.4, 0, 0.2, 1);
   /* The pill body itself is the drag handle; interactive children opt out
    * via `data-tauri-drag-region="false"` to keep clicks working. */
+}
+
+.pill--expanded {
+  align-items: flex-start;
+  height: 100%;
+  /* Fill the wider expanded window so the mic stays pinned to the left
+     instead of getting nudged right by the centred max-width. */
+  max-width: none;
+  min-height: 364px;
+  /* Top/left padding match the collapsed pill exactly (6px) so the mic
+     stays at the same window-relative position when expanding. */
+  padding: 6px 14px 14px 6px;
+  border-radius: var(--radius-xl);
 }
 
 .pill__mic {
   position: relative;
   flex: 0 0 auto;
-  width: 64px;
-  height: 64px;
+  width: 45px;
+  height: 45px;
   border-radius: 50%;
   background: var(--primary);
   color: var(--on-primary);
@@ -211,6 +231,44 @@ a {
   gap: 12px;
 }
 
+.pill--expanded .pill__transcript {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
+
+.pill__transcript-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.pill__transcript-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--on-surface-variant);
+}
+
+.pill__rec-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  opacity: 0.75;
+}
+
+.pill__copy-footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  padding-top: 4px;
+}
+
 .pill__transcript-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -222,8 +280,30 @@ a {
   overflow-x: hidden;
   overflow-y: hidden;
   color: rgba(66, 71, 82, 0.85);
-  font-size: 14px;
+  font-size: 18px;
   font-weight: 400;
+  cursor: pointer;
+  border-radius: 10px;
+  padding: 4px 6px;
+  transition: background 120ms ease;
+}
+
+.pill__transcript-text:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.pill__transcript-text:focus-visible {
+  outline: 2px solid rgba(0, 72, 141, 0.35);
+  outline-offset: 2px;
+}
+
+.pill__transcript-text--expanded {
+  white-space: normal;
+  overflow-x: hidden;
+  overflow-y: auto;
+  line-height: 1.55;
+  padding: 6px 8px;
+  min-height: 0;
 }
 
 .pill__transcript-text .partial {
@@ -233,7 +313,7 @@ a {
 
 .pill__transcript-text.placeholder {
   color: rgba(66, 71, 82, 0.5);
-  font-style: italic;
+  font-size: 13px;
 }
 
 .pill__status {
@@ -288,6 +368,16 @@ a {
   transform: scale(0.94);
 }
 
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.icon-btn--success {
+  background: rgba(34, 139, 34, 0.12);
+  color: #1f8a44;
+}
+
 .icon-btn--close {
   width: 32px;
   height: 32px;
@@ -303,7 +393,7 @@ a {
   display: flex;
   align-items: stretch;
   justify-content: center;
-  padding: 12px;
+  padding: 0;
   box-sizing: border-box;
 }
 

@@ -106,3 +106,27 @@ export function MinimizeIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function CopyIcon(props: IconProps) {
+  return (
+    <svg {...base(props)} fill="currentColor">
+      <path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1Zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm0 16H8V7h11v14Z" />
+    </svg>
+  );
+}
+
+export function ExpandIcon(props: IconProps) {
+  return (
+    <svg {...base(props)} fill="currentColor">
+      <path d="M4 20h6v-2H6v-4H4v6Zm0-10h2V6h4V4H4v6Zm14 10v-6h-2v4h-4v2h6Zm-2-16v4h2V4h-6v2h4Z" />
+    </svg>
+  );
+}
+
+export function CollapseIcon(props: IconProps) {
+  return (
+    <svg {...base(props)} fill="currentColor">
+      <path d="M4 14h6v6H8v-4H4v-2Zm10 0h6v2h-4v4h-2v-6ZM10 4v6H4V8h4V4h2Zm10 6h-6V4h2v4h4v2Z" />
+    </svg>
+  );
+}
