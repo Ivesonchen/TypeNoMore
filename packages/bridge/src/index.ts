@@ -141,6 +141,19 @@ export interface NativeBridge {
     inject(req: InjectRequest): Promise<InjectResult>;
   };
 
+  injection: {
+    /**
+     * Synthesises keystrokes that type `text` into whichever window
+     * currently has keyboard focus on the user's desktop. Used by the
+     * dictation flow to land transcribed text directly in the focused
+     * input field (e.g. Notepad, a browser textbox, Word).
+     *
+     * Only inject **final** transcript segments; partials would require
+     * backspacing to correct as the recogniser refines them.
+     */
+    typeText(text: string): Promise<void>;
+  };
+
   secrets: {
     set(key: string, value: string): Promise<void>;
     get(key: string): Promise<string | null>;
@@ -284,6 +297,7 @@ export const TauriCommands = {
   WhisperListComputeModes: 'whisper_list_compute_modes',
   WhisperSetActiveCompute: 'whisper_set_active_compute',
   WhisperDownloadComputeRuntime: 'whisper_download_compute_runtime',
+  InjectText: 'inject_text',
 } as const;
 
 export const TauriEvents = {

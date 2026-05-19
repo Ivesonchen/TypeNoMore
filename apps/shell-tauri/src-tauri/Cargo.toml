@@ -39,6 +39,7 @@ regex = "1"
 base64 = "0.22"
 futures-util = "0.3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+enigo = "0.4"
 
 [profile.release]
 panic = "abort"

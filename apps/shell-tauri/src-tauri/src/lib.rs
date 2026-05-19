@@ -7,6 +7,7 @@ mod cli_path;
 mod commands;
 mod copilot;
 mod secrets;
+mod text_injection;
 mod whisper;
 
 use tauri::{Emitter, Manager};
@@ -103,6 +104,7 @@ pub fn run() {
             commands::whisper_list_compute_modes,
             commands::whisper_set_active_compute,
             commands::whisper_download_compute_runtime,
+            commands::inject_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Voice Dictation shell");

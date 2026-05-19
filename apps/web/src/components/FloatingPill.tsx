@@ -90,6 +90,35 @@ export function FloatingPill({
     };
   }, []);
 
+  // Auto-type each newly-finalised transcript segment into the focused
+  // window on the user's desktop. We diff `finalText` against the last
+  // value we typed — any *new* trailing characters are sent through
+  // `bridge.injection.typeText`, which goes through the OS input-event
+  // pipeline (SendInput on Windows / CGEvent on macOS / XTest on Linux).
+  //
+  // We deliberately only inject **final** fragments, not partials. Typing
+  // partials would require backspacing them as the recogniser refines its
+  // hypothesis, which is both annoying for the user and racy against any
+  // typing they're doing concurrently.
+  //
+  // When `finalText` resets to '' (new session started), `prevTypedRef`
+  // is shorter or equal, so we type nothing — we just update the ref.
+  const prevTypedRef = useRef('');
+  useEffect(() => {
+    const prev = prevTypedRef.current;
+    if (finalText.length > prev.length && finalText.startsWith(prev)) {
+      const newPart = finalText.slice(prev.length);
+      if (newPart.trim().length > 0) {
+        void bridge.injection
+          .typeText(newPart)
+          .catch((e) => console.warn('[inject] failed:', e));
+      }
+    }
+    // Always update so a reset to '' or a non-prefix replacement just
+    // re-baselines without injecting.
+    prevTypedRef.current = finalText;
+  }, [finalText]);
+
   const toggle = () => {
     if (status === 'connecting' || status === 'stopping') return;
     if (isRunning) void stop();

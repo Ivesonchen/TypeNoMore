@@ -8,6 +8,7 @@ use crate::copilot::{
     CompleteRequest, CompleteResponse, CopilotError, CopilotService, CopilotStatus,
 };
 use crate::secrets::{self, SecretsError};
+use crate::text_injection::{self, InjectionError};
 use crate::whisper::{
     ComputeInfo, ModelInfo, TranscribeRequest, TranscribeResponse, WhisperError, WhisperService,
     WhisperStatus,
@@ -136,4 +137,9 @@ pub async fn whisper_download_compute_runtime(
     id: String,
 ) -> Result<(), WhisperError> {
     svc.download_compute_runtime(id).await
+}
+
+#[tauri::command]
+pub fn inject_text(text: String) -> Result<(), InjectionError> {
+    text_injection::inject_text(&text)
 }

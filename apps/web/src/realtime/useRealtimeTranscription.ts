@@ -77,6 +77,21 @@ export function useRealtimeTranscription(
   const [partialText, setPartialText] = useState('');
 
   const sessionRef = useRef<ActiveSession | null>(null);
+  /**
+   * Synchronous re-entry guard. `sessionRef.current` is only set **after**
+   * the per-backend async startup completes, so two near-simultaneous
+   * `start()` calls (e.g. a duplicated hotkey listener, or a user
+   * double-tapping the mic) can both see `sessionRef.current === null`
+   * and race past the early-return. The result on the Whisper path is
+   * two parallel mics submitting the same audio to whisper-server,
+   * which manifests as duplicated segments in the transcript.
+   *
+   * Flipping this ref synchronously inside `start()` and clearing it at
+   * the end of the call closes that window. We keep `sessionRef` as the
+   * source of truth for "is there a live session" elsewhere (cleanup,
+   * stop, the provider-change effect).
+   */
+  const startingRef = useRef(false);
 
   const cleanup = useCallback(async () => {
     const sess = sessionRef.current;
@@ -118,36 +133,106 @@ export function useRealtimeTranscription(
   }, [cleanup]);
 
   const start = useCallback(async () => {
-    if (sessionRef.current) return;
-    setError(null);
-    setFinalText('');
-    setPartialText('');
+    if (sessionRef.current || startingRef.current) return;
+    // Flip the guard synchronously *before* any await so a second
+    // start() call landing in the same event-loop tick early-returns.
+    startingRef.current = true;
+    try {
+      setError(null);
+      setFinalText('');
+      setPartialText('');
 
-    if (!isSupported) {
-      setError(
-        `Live transcription isn't wired up for "${provider}" yet. ` +
-          `Switch to OpenAI or Azure Speech in the API key card above.`,
-      );
-      setStatus('error');
-      return;
-    }
+      if (!isSupported) {
+        setError(
+          `Live transcription isn't wired up for "${provider}" yet. ` +
+            `Switch to OpenAI or Azure Speech in the API key card above.`,
+        );
+        setStatus('error');
+        return;
+      }
 
-    setStatus('connecting');
+      setStatus('connecting');
 
-    if (!isInTauri()) {
-      setError(
-        'Realtime transcription needs the Tauri shell (to read the saved ' +
-          'API key from the keychain). Run `npm run tauri:dev`.',
-      );
-      setStatus('error');
-      return;
-    }
+      if (!isInTauri()) {
+        setError(
+          'Realtime transcription needs the Tauri shell (to read the saved ' +
+            'API key from the keychain). Run `npm run tauri:dev`.',
+        );
+        setStatus('error');
+        return;
+      }
 
-    // Keyless providers (currently just whisperLocal) skip the keychain
-    // lookup entirely — there's nothing saved to read.
-    if (providerIsKeyless(provider)) {
-      if (provider === 'whisperLocal') {
-        await startWhisperLocal({
+      // Keyless providers (currently just whisperLocal) skip the keychain
+      // lookup entirely — there's nothing saved to read.
+      if (providerIsKeyless(provider)) {
+        if (provider === 'whisperLocal') {
+          await startWhisperLocal({
+            language: opts.language,
+            sessionRef,
+            setStatus,
+            setError,
+            setFinalText,
+            setPartialText,
+          });
+        }
+        return;
+      }
+
+      let apiKey: string | null;
+      let endpoint: string | null = null;
+      try {
+        const keyName = apiKeySecretName(provider);
+        const endpointName = apiKeyEndpointSecretName(provider);
+        console.log(
+          `[realtime] reading credentials: provider=${provider} ` +
+            `keyName=${JSON.stringify(keyName)}${providerRequiresEndpoint(provider) ? ` endpointName=${JSON.stringify(endpointName)}` : ''}`,
+        );
+        apiKey = await bridge.secrets.get(keyName);
+        if (providerRequiresEndpoint(provider)) {
+          endpoint = await bridge.secrets.get(endpointName);
+        }
+        console.log(
+          `[realtime] keychain → apiKey=${apiKey ? `<${apiKey.length} chars>` : 'null'} ` +
+            `endpoint=${endpoint ? JSON.stringify(endpoint) : 'null'}`,
+        );
+      } catch (e) {
+        console.error('[realtime] keychain read failed:', e);
+        setError(`Could not read credentials from keychain: ${errMsg(e)}`);
+        setStatus('error');
+        return;
+      }
+      if (!apiKey) {
+        setError(
+          `No API key saved for ${provider}. Save one in the API key card ` +
+            `above first.`,
+        );
+        setStatus('error');
+        return;
+      }
+      if (providerRequiresEndpoint(provider) && !endpoint) {
+        setError(
+          `No endpoint saved for ${provider}. Save the endpoint URL in the ` +
+            `API key card above first.`,
+        );
+        setStatus('error');
+        return;
+      }
+
+      if (provider === 'openai') {
+        await startOpenAi({
+          apiKey,
+          model: opts.openaiModel,
+          language: opts.language,
+          sessionRef,
+          setStatus,
+          setError,
+          setFinalText,
+          setPartialText,
+        });
+      } else if (provider === 'azure') {
+        await startAzure({
+          apiKey,
+          endpoint: endpoint!,
           language: opts.language,
           sessionRef,
           setStatus,
@@ -156,73 +241,10 @@ export function useRealtimeTranscription(
           setPartialText,
         });
       }
-      return;
+      apiKey = null;
+    } finally {
+      startingRef.current = false;
     }
-
-    let apiKey: string | null;
-    let endpoint: string | null = null;
-    try {
-      const keyName = apiKeySecretName(provider);
-      const endpointName = apiKeyEndpointSecretName(provider);
-      console.log(
-        `[realtime] reading credentials: provider=${provider} ` +
-          `keyName=${JSON.stringify(keyName)}${providerRequiresEndpoint(provider) ? ` endpointName=${JSON.stringify(endpointName)}` : ''}`,
-      );
-      apiKey = await bridge.secrets.get(keyName);
-      if (providerRequiresEndpoint(provider)) {
-        endpoint = await bridge.secrets.get(endpointName);
-      }
-      console.log(
-        `[realtime] keychain → apiKey=${apiKey ? `<${apiKey.length} chars>` : 'null'} ` +
-          `endpoint=${endpoint ? JSON.stringify(endpoint) : 'null'}`,
-      );
-    } catch (e) {
-      console.error('[realtime] keychain read failed:', e);
-      setError(`Could not read credentials from keychain: ${errMsg(e)}`);
-      setStatus('error');
-      return;
-    }
-    if (!apiKey) {
-      setError(
-        `No API key saved for ${provider}. Save one in the API key card ` +
-          `above first.`,
-      );
-      setStatus('error');
-      return;
-    }
-    if (providerRequiresEndpoint(provider) && !endpoint) {
-      setError(
-        `No endpoint saved for ${provider}. Save the endpoint URL in the ` +
-          `API key card above first.`,
-      );
-      setStatus('error');
-      return;
-    }
-
-    if (provider === 'openai') {
-      await startOpenAi({
-        apiKey,
-        model: opts.openaiModel,
-        language: opts.language,
-        sessionRef,
-        setStatus,
-        setError,
-        setFinalText,
-        setPartialText,
-      });
-    } else if (provider === 'azure') {
-      await startAzure({
-        apiKey,
-        endpoint: endpoint!,
-        language: opts.language,
-        sessionRef,
-        setStatus,
-        setError,
-        setFinalText,
-        setPartialText,
-      });
-    }
-    apiKey = null;
   }, [provider, opts.openaiModel, opts.language, isSupported]);
 
   // If the selected provider changes mid-session, tear down the old one

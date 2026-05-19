@@ -82,6 +82,42 @@ async function subscribe<T>(
 }
 
 /**
+ * Synchronous wrapper around `subscribe()` that returns an `Unsubscribe`
+ * immediately. The real Tauri listener registration happens asynchronously
+ * inside; if the caller invokes the returned cleanup function **before**
+ * the async registration finishes, we record the intent and run the real
+ * unsubscribe as soon as it resolves.
+ *
+ * This matters under React.StrictMode (and any other "mount → unmount →
+ * mount" sequence) where the first cleanup runs while the subscribe
+ * promise is still pending. Without this dance the old-style
+ * `let unsub = () => {}; subscribe(...).then(u => unsub = u); return () => unsub();`
+ * pattern silently leaks listeners — the cleanup runs against the no-op
+ * placeholder, then the real subscription resolves and stays alive
+ * forever. Subsequent mounts pile on more listeners; each external event
+ * then fires every callback registered across all mounts, producing
+ * duplicated work (e.g. two transcription sessions sharing one mic).
+ */
+function subscribeWithCleanup<T>(
+  event: string,
+  cb: (payload: T) => void,
+): Unsubscribe {
+  let cancelled = false;
+  let actualUnsub: Unsubscribe | null = null;
+  subscribe<T>(event, cb).then((u) => {
+    if (cancelled) {
+      u();
+    } else {
+      actualUnsub = u;
+    }
+  });
+  return () => {
+    cancelled = true;
+    if (actualUnsub) actualUnsub();
+  };
+}
+
+/**
  * Returns a NativeBridge-shaped object. Methods we haven't implemented yet
  * throw a clear "not yet implemented" error so the UI fails loudly rather
  * than silently no-oping.
@@ -101,28 +137,22 @@ export function createTauriBridge(): NativeBridge {
       register: todo('hotkey.register'),
       unregister: todo('hotkey.unregister'),
       onEvent: () => () => {},
-      onStartDictation: (cb) => {
-        let unsub: Unsubscribe = () => {};
-        subscribe<unknown>(TauriEvents.HotkeyStartDictation, () => cb()).then(
-          (u) => {
-            unsub = u;
-          },
-        );
-        return () => unsub();
-      },
-      onStopDictation: (cb) => {
-        let unsub: Unsubscribe = () => {};
-        subscribe<unknown>(TauriEvents.HotkeyStopDictation, () => cb()).then(
-          (u) => {
-            unsub = u;
-          },
-        );
-        return () => unsub();
-      },
+      onStartDictation: (cb) =>
+        subscribeWithCleanup<unknown>(TauriEvents.HotkeyStartDictation, () =>
+          cb(),
+        ),
+      onStopDictation: (cb) =>
+        subscribeWithCleanup<unknown>(TauriEvents.HotkeyStopDictation, () =>
+          cb(),
+        ),
     },
     target: {
       snapshot: todo('target.snapshot'),
       inject: todo('target.inject'),
+    },
+    injection: {
+      typeText: (text: string) =>
+        invoke<void>(TauriCommands.InjectText, { text }),
     },
     secrets: {
       set: (key, value) =>
@@ -144,24 +174,16 @@ export function createTauriBridge(): NativeBridge {
         }),
       checkSsoAuthorization: (org: string) =>
         invoke<SsoStatus>(TauriCommands.AuthCheckSso, { org }),
-      onAccountChanged: (cb) => {
-        let unsub: Unsubscribe = () => {};
-        subscribe<GitHubAccount | null>(TauriEvents.AccountChanged, cb).then(
-          (u) => {
-            unsub = u;
-          },
-        );
-        return () => unsub();
-      },
-      onDeviceFlowChallenge: (cb) => {
-        let unsub: Unsubscribe = () => {};
-        subscribe<DeviceFlowChallenge>(TauriEvents.DeviceFlowChallenge, cb).then(
-          (u) => {
-            unsub = u;
-          },
-        );
-        return () => unsub();
-      },
+      onAccountChanged: (cb) =>
+        subscribeWithCleanup<GitHubAccount | null>(
+          TauriEvents.AccountChanged,
+          cb,
+        ),
+      onDeviceFlowChallenge: (cb) =>
+        subscribeWithCleanup<DeviceFlowChallenge>(
+          TauriEvents.DeviceFlowChallenge,
+          cb,
+        ),
     },
     copilot: {
       status: () => invoke<CopilotStatus>(TauriCommands.CopilotStatus),
@@ -188,16 +210,11 @@ export function createTauriBridge(): NativeBridge {
         invoke<void>(TauriCommands.WhisperSetActiveCompute, { id }),
       downloadComputeRuntime: (id: string) =>
         invoke<void>(TauriCommands.WhisperDownloadComputeRuntime, { id }),
-      onDownloadProgress: (cb) => {
-        let unsub: Unsubscribe = () => {};
-        subscribe<WhisperDownloadProgress>(
+      onDownloadProgress: (cb) =>
+        subscribeWithCleanup<WhisperDownloadProgress>(
           TauriEvents.WhisperDownloadProgress,
           cb,
-        ).then((u) => {
-          unsub = u;
-        });
-        return () => unsub();
-      },
+        ),
     },
     app: {
       setAutoLaunch: todo('app.setAutoLaunch'),
